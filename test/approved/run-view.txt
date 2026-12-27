@@ -1,0 +1,18 @@
+exit code: 0
+run: 9
+workflow: CI
+title: Add the export
+state: failed
+branch: export
+commit: "1111111111111111111111111111111111111111"
+url: "https://github.com/octo/app/actions/runs/9"
+jobs: "1 passed, 3 failed, 0 pending, 0 skipped"
+failed[3]{id,name,step,full_log}:
+  92,test,Run the <full output>.txt
+  94,test (windows),Run the <full output>.txt
+  93,lint,"",""
+log of test (the same in test (windows)):
+  Expected 2, got 3 after 4 s
+  ##[error]Process completed with exit code 1.
+log of lint:
+  GitHub has no log for this job.

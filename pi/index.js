@@ -1,0 +1,22 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Pi extension: every shell that Pi starts gets `git` and `gh` of gh-axi.
+ *
+ * It changes only the environment of the Pi process, so the terminals of the user stay as they are.
+ */
+export default function ghAxi() {
+  const shims = fileURLToPath(new URL("../shims", import.meta.url));
+  const bashEnv = path.join(shims, "bash-env");
+  const folders = (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .filter((folder) => folder !== shims);
+  process.env.PATH = [shims, ...folders].join(path.delimiter);
+  // Without a level Bash treats the stdin of a child of Node.js as a remote login and ignores BASH_ENV.
+  process.env.SHLVL ??= "1";
+  if (process.env.BASH_ENV !== bashEnv) {
+    if (process.env.BASH_ENV) process.env.GH_AXI_ORIGINAL_BASH_ENV = process.env.BASH_ENV;
+    process.env.BASH_ENV = bashEnv;
+  }
+}

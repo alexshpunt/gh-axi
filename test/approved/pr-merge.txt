@@ -1,0 +1,6 @@
+exit code: 0
+merged: #5
+commit: "2222222222222222222222222222222222222222"
+branch: feature/export deleted on GitHub
+help[1]:
+  Run `gh-axi ci wait 2222222222222222222222222222222222222222 -R octo/app` in the background

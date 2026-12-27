@@ -1,0 +1,8 @@
+exit code: 0
+account: work
+login: work
+kind: token
+selected: as the default account
+repository: octo/app
+commits: Name of work <work@example.com>
+git: git and gh in this shell use your own login; only gh-axi uses this account

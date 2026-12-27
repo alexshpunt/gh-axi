@@ -1,0 +1,7 @@
+exit code: 0
+repository: octo/app
+count: 1 of 40
+runs[1]{id,workflow,state,title,branch,commit,event,started}:
+  9,CI,failed,Add the export,export,"1111111",push,5h
+help[1]:
+  Run `gh-axi run view <id>`

@@ -1,0 +1,7 @@
+exit code: 0
+repository: octo/app
+count: 1
+pulls[1]{number,title,state,ci,review,branch,author,updated}:
+  5,Add the export,open,failed,changes_requested,export,ann,3h
+help[1]:
+  Run `gh-axi pr view <number>`

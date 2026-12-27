@@ -1,0 +1,9 @@
+exit code: 0
+job: 92
+name: test
+state: failed
+failed_step: ""
+run: 9
+full_log: <full output>.txt
+log:
+  ##[error]The cache is not available.

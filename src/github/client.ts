@@ -1,0 +1,514 @@
+import {
+  GithubRateLimitError,
+  isGithubRateLimitResponse,
+  rateLimitInfoFromHeaders,
+  safeRateLimitInfo,
+  type GithubRateLimitInfo,
+} from "./rate-limit.ts";
+import { GithubNotSentError, type GithubRequestCoordinator } from "./request-coordinator.ts";
+
+const apiOrigin = "https://api.github.com";
+const maximumRequestBytes = 2 * 1024 * 1024;
+/** Logs and pages with 100 objects can have some MiB. */
+const maximumResponseBytes = 25 * 1024 * 1024;
+const requestTimeoutMs = 20_000;
+const methods = new Set(["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]);
+const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+// GitHub's runner network reference names these log/artifact download hosts:
+// https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+const downloadOrigins = new Set([
+  "https://codeload.github.com",
+  "https://release-assets.githubusercontent.com",
+  "https://objects.githubusercontent.com",
+  "https://results-receiver.actions.githubusercontent.com",
+]);
+type Effect = "not-applied" | "unknown";
+
+/** Selected connection credentials stay inside the HTTP boundary, never in tool results. */
+export interface GithubCredentials {
+  getToken(signal?: AbortSignal): Promise<{ token: string }>;
+  /** Non-secret upstream quota owner, independent of the local account name. */
+  readonly quotaOwner: string;
+}
+
+/** Original response bytes and safe metadata, with no redirect URLs or authentication headers. */
+export interface GithubResponse {
+  readonly status: number;
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
+  readonly next?: string;
+}
+
+/** Safe failure information. Unknown effects must be inspected, never replayed automatically. */
+export class GithubApiError extends Error {
+  readonly code: string;
+  readonly effect: Effect;
+  readonly status?: number;
+  readonly metadata?: { readonly rateLimit: GithubRateLimitInfo };
+  /** What GitHub said about the refused request, or why the login failed. It holds no secret. */
+  readonly detail?: string;
+
+  constructor(
+    code: string,
+    effect: Effect,
+    status?: number,
+    rateLimit?: GithubRateLimitInfo,
+    detail?: string,
+  ) {
+    super(code);
+    this.name = "GithubApiError";
+    this.code = code;
+    this.effect = effect;
+    this.status = status;
+    const safe = safeRateLimitInfo(rateLimit);
+    if (safe) this.metadata = Object.freeze({ rateLimit: safe });
+    if (detail) this.detail = detail;
+  }
+}
+
+/** Read GitHub's own explanation from an error body. A body that repeats the token gives nothing. */
+function errorDetail(data: unknown, token: string): string | undefined {
+  if (!isRecord(data)) return undefined;
+  const errors = Array.isArray(data.errors) ? data.errors.slice(0, 10) : [];
+  const parts = [
+    data.message,
+    ...errors.map((error: unknown) => {
+      if (!isRecord(error)) return error;
+      if (error.message) return error.message;
+      return [error.resource, error.field, error.code].filter(Boolean).join(" ");
+    }),
+  ].filter((part): part is string => typeof part === "string" && part.trim() !== "");
+  const text = [...new Set(parts)]
+    .join("; ")
+    // oxlint-disable-next-line no-control-regex -- server text must not control the terminal
+    .replaceAll(/[\x00-\x1f\x7f-\x9f]+/gu, " ")
+    .slice(0, 1000);
+  return text && !text.includes(token) ? text : undefined;
+}
+
+function apiUrl(route: string): string {
+  if (
+    typeof route !== "string" ||
+    route.includes("\\") ||
+    !(route.startsWith("/") || route.startsWith(apiOrigin))
+  )
+    throw new GithubApiError("GH_INVALID_ROUTE", "not-applied");
+  let url: URL;
+  try {
+    url = new URL(route, apiOrigin);
+  } catch {
+    throw new GithubApiError("GH_INVALID_ROUTE", "not-applied");
+  }
+  if (
+    url.origin !== apiOrigin ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    [...url.searchParams.keys()].some((key) =>
+      ["access_token", "client_secret", "token"].includes(key.toLowerCase()),
+    )
+  )
+    throw new GithubApiError("GH_INVALID_ROUTE", "not-applied");
+  return url.href;
+}
+
+function nextPage(headers: Headers, effect: Effect): string | undefined {
+  const link = headers.get("link");
+  if (!link) return undefined;
+  if (link.length > 16_384) throw new GithubApiError("GH_INVALID_PAGINATION", effect);
+  for (const entry of link.split(/,(?=\s*<)/)) {
+    const match = /^\s*<([^>]+)>\s*;\s*rel="([^"]+)"(?:\s*;[^\r\n]*)?\s*$/.exec(entry);
+    const [, target, relation] = match ?? [];
+    if (!target || !relation) continue;
+    if (!relation.split(/\s+/).includes("next")) continue;
+    try {
+      if (!target.startsWith(apiOrigin)) throw new Error();
+      return apiUrl(target);
+    } catch {
+      throw new GithubApiError("GH_INVALID_PAGINATION", effect);
+    }
+  }
+  return undefined;
+}
+
+function cancellationCode(signal: AbortSignal): string {
+  return signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
+    ? "GH_TIMEOUT"
+    : "GH_CANCELLED";
+}
+
+/** Wait for shared initialization or a body read without losing this caller's cancellation. */
+async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+async function readBytes(
+  response: Response,
+  signal: AbortSignal,
+  effect: Effect,
+  maximumBytes: number,
+): Promise<Uint8Array> {
+  const advertised = response.headers.get("content-length");
+  if (advertised && /^\d+$/.test(advertised) && Number(advertised) > maximumBytes) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new GithubApiError("GH_RESPONSE_TOO_LARGE", effect);
+  }
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const chunk = await abortable(reader.read(), signal);
+      if (chunk.done) break;
+      if (length + chunk.value.byteLength > maximumBytes)
+        throw new GithubApiError("GH_RESPONSE_TOO_LARGE", effect);
+      chunks.push(chunk.value);
+      length += chunk.value.byteLength;
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  } catch (error) {
+    // Stream cancellation itself can stall. It must not postpone the bounded failure.
+    void reader.cancel().catch(() => undefined);
+    if (error instanceof GithubApiError) throw error;
+    throw new GithubApiError(
+      signal.aborted ? cancellationCode(signal) : "GH_INVALID_RESPONSE",
+      effect,
+    );
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function parseJson(bytes: Uint8Array, effect: Effect): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new GithubApiError("GH_INVALID_RESPONSE", effect);
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function encodeJson(value: unknown): string | undefined {
+  return JSON.stringify(value);
+}
+
+function isGraphqlRead(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const query = (body as Record<string, unknown>).query;
+  // A mutation always needs this literal GraphQL keyword. A false positive is safe:
+  // comments/strings containing "mutation" conservatively leave the effect unknown.
+  return typeof query === "string" && !!query.trim() && !/\bmutation\b/.test(query);
+}
+
+function isRead(method: string, url: string, body: unknown): boolean {
+  const target = new URL(url);
+  if (target.pathname === "/graphql") {
+    if (method === "POST") return isGraphqlRead(body);
+    if (method === "GET") return isGraphqlRead({ query: target.searchParams.get("query") });
+    return method === "HEAD" || method === "OPTIONS";
+  }
+  return ["GET", "HEAD", "OPTIONS"].includes(method);
+}
+
+function allowsDownload(url: string): boolean {
+  return /^\/repos\/[^/]+\/[^/]+\/(?:actions\/(?:runs\/\d+\/(?:attempts\/\d+\/)?logs|jobs\/\d+\/logs|artifacts\/\d+\/(?:zip|tar))|(?:zipball|tarball)(?:\/.*)?|releases\/assets\/\d+)$/.test(
+    new URL(url).pathname,
+  );
+}
+
+function redirectTarget(raw: string | null, current: string, download: boolean): string {
+  if (!raw || raw.includes("\\")) throw new GithubApiError("GH_UNTRUSTED_REDIRECT", "not-applied");
+  let target: URL;
+  try {
+    target = new URL(raw, current);
+  } catch {
+    throw new GithubApiError("GH_UNTRUSTED_REDIRECT", "not-applied");
+  }
+  if (
+    target.protocol !== "https:" ||
+    target.username ||
+    target.password ||
+    target.port ||
+    target.hash
+  )
+    throw new GithubApiError("GH_UNTRUSTED_REDIRECT", "not-applied");
+  const trustedDownload =
+    downloadOrigins.has(target.origin) ||
+    /^[a-z0-9][a-z0-9-]*\.blob\.core\.windows\.net$/.test(target.hostname);
+  if (target.origin === apiOrigin && new URL(current).origin === apiOrigin) {
+    if (!isRead("GET", target.href, undefined))
+      throw new GithubApiError("GH_UNTRUSTED_REDIRECT", "not-applied");
+    try {
+      return apiUrl(target.href);
+    } catch {
+      throw new GithubApiError("GH_UNTRUSTED_REDIRECT", "not-applied");
+    }
+  }
+  if (download && trustedDownload) return target.href;
+  throw new GithubApiError("GH_UNTRUSTED_REDIRECT", "not-applied");
+}
+
+/** A bounded REST/GraphQL client authenticated as one captured GitHub connection. */
+export class GithubClient {
+  readonly #credentials: GithubCredentials;
+  readonly #fetch: typeof fetch;
+
+  readonly coordinator: GithubRequestCoordinator;
+  constructor(
+    credentials: GithubCredentials,
+    options: { fetcher: typeof fetch; coordinator: GithubRequestCoordinator },
+  ) {
+    this.#credentials = credentials;
+    this.#fetch = options.fetcher;
+    this.coordinator = options.coordinator;
+  }
+
+  /** Make one REST request. A trusted next link is returned, not fetched. */
+  // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- callers can declare the schema of their own REST endpoint
+  async rest<T = unknown>(
+    method: string,
+    route: string,
+    body?: unknown,
+  ): Promise<{ data: T; next?: string }> {
+    const readOnly = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    return (await this.#json(method, route, body, readOnly)) as { data: T; next?: string };
+  }
+
+  /** Make one GraphQL operation; partial data/errors never look like a successful mutation. */
+  async graphql<T = unknown>(
+    query: string,
+    variables: Record<string, unknown>,
+    operationName?: string,
+  ): Promise<T> {
+    if (typeof query !== "string" || !query.trim() || !isRecord(variables))
+      throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
+    const readOnly = isGraphqlRead({ query, variables });
+    const effect = readOnly ? "not-applied" : "unknown";
+    const body = { query, variables, ...(operationName ? { operationName } : {}) };
+    const { data } = await this.#json("POST", "/graphql", body, readOnly);
+    if (!isRecord(data)) throw new GithubApiError("GH_INVALID_RESPONSE", effect);
+    if (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length > 0))
+      throw new GithubApiError(
+        "GH_GRAPHQL_ERROR",
+        effect,
+        undefined,
+        undefined,
+        // The transport already refused a response that contains the token.
+        errorDetail({ errors: data.errors }, "\0"),
+      );
+    if (data.data === undefined || data.data === null)
+      throw new GithubApiError("GH_INVALID_RESPONSE", effect);
+    return data.data as T;
+  }
+
+  /** Send an arbitrary App API request and retain its original bytes. No mutation is retried.
+   * Only GET follows trusted API redirects or credential-free GitHub download redirects.
+   * A response is capped at 25 MiB, and the whole request at 20 seconds.
+   */
+  async request(method: string, route: string, body?: unknown): Promise<GithubResponse> {
+    return this.#send(method, route, body, isRead(method, apiUrl(route), body), true);
+  }
+
+  async #json(
+    method: string,
+    route: string,
+    body: unknown,
+    readOnly: boolean,
+  ): Promise<{ data: unknown; next?: string }> {
+    const response = await this.#send(method, route, body, readOnly, false);
+    const data =
+      response.status === 204 || response.status === 205 || method === "HEAD"
+        ? undefined
+        : parseJson(response.bytes, readOnly ? "not-applied" : "unknown");
+    return { data, ...(response.next ? { next: response.next } : {}) };
+  }
+
+  async #observe(
+    owner: string,
+    url: string,
+    response: Response,
+    data: unknown,
+    effect: Effect,
+  ): Promise<void> {
+    try {
+      await this.coordinator.observe(owner, url, response, data);
+    } catch {
+      // Observation is after dispatch: persistence failure cannot prove a mutation was not applied.
+      throw new GithubApiError(
+        "GH_RATE_STATE_UNSAFE",
+        effect,
+        response.status,
+        rateLimitInfoFromHeaders(response.headers, Date.now(), true),
+      );
+    }
+  }
+  async #send(
+    method: string,
+    route: string,
+    body: unknown,
+    readOnly: boolean,
+    followDownloads: boolean,
+  ): Promise<GithubResponse> {
+    if (!methods.has(method)) throw new GithubApiError("GH_INVALID_METHOD", "not-applied");
+    const initialUrl = apiUrl(route);
+    let encoded: string | undefined;
+    if (body !== undefined) {
+      if (method === "GET" || method === "HEAD")
+        throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
+      try {
+        encoded = encodeJson(body);
+      } catch {
+        throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
+      }
+      if (typeof encoded !== "string" || Buffer.byteLength(encoded) > maximumRequestBytes)
+        throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
+    }
+    const signal = AbortSignal.timeout(requestTimeoutMs);
+    let token: string;
+    try {
+      signal.throwIfAborted();
+      await this.coordinator.check(this.#credentials.quotaOwner, initialUrl);
+      token = (await abortable(this.#credentials.getToken(signal), signal)).token;
+      if (!token || /[\r\n]/.test(token)) throw new Error();
+      signal.throwIfAborted();
+    } catch (error) {
+      if (error instanceof GithubRateLimitError)
+        throw new GithubApiError(error.code, "not-applied", undefined, error.rateLimit);
+      if (error instanceof GithubNotSentError) throw new GithubApiError(error.code, "not-applied");
+      throw new GithubApiError(
+        signal.aborted ? cancellationCode(signal) : "GH_AUTH_FAILED",
+        "not-applied",
+        undefined,
+        undefined,
+        // The account layer and the token worker use fixed texts without secrets.
+        error instanceof Error && !signal.aborted ? error.message : undefined,
+      );
+    }
+    const effect: Effect = readOnly ? "not-applied" : "unknown";
+    const owner = this.#credentials.quotaOwner;
+    let url = initialUrl;
+    let response: Response;
+    for (let redirects = 0; ; redirects++) {
+      try {
+        response = await this.coordinator.fetch(
+          owner,
+          url,
+          {
+            method,
+            redirect: followDownloads ? "manual" : "error",
+            headers: {
+              ...(new URL(url).origin === apiOrigin ? { Authorization: "Bearer " + token } : {}),
+              Accept: "application/vnd.github+json",
+              ...(new URL(url).origin === apiOrigin
+                ? { "X-GitHub-Api-Version": "2026-03-10" }
+                : {}),
+              ...(encoded === undefined ? {} : { "Content-Type": "application/json" }),
+            },
+            ...(encoded === undefined ? {} : { body: encoded }),
+            signal,
+          },
+          { fetcher: this.#fetch, readOnly },
+        );
+      } catch (error) {
+        if (error instanceof GithubRateLimitError)
+          throw new GithubApiError(error.code, "not-applied", undefined, error.rateLimit);
+        if (error instanceof GithubNotSentError)
+          throw new GithubApiError(error.code, "not-applied");
+        throw new GithubApiError(
+          signal.aborted ? cancellationCode(signal) : "GH_REQUEST_FAILED",
+          effect,
+        );
+      }
+      if (
+        !(followDownloads && readOnly && method === "GET" && redirectStatuses.has(response.status))
+      )
+        break;
+      void response.body?.cancel().catch(() => undefined);
+      if (redirects >= 5) throw new GithubApiError("GH_TOO_MANY_REDIRECTS", effect);
+      url = redirectTarget(response.headers.get("location"), url, allowsDownload(initialUrl));
+    }
+    if (!response.ok) {
+      let failureData: unknown;
+      if (response.status < 500 && !isGithubRateLimitResponse(response.status, response.headers)) {
+        try {
+          failureData = parseJson(
+            await readBytes(response, signal, "not-applied", 64 * 1024),
+            "not-applied",
+          );
+        } catch {
+          if (signal.aborted) throw new GithubApiError(cancellationCode(signal), "not-applied");
+          // The explanation is optional. The status alone still gives the correct error.
+        }
+      }
+      const limited = isGithubRateLimitResponse(response.status, response.headers, failureData);
+      if (limited && !isGithubRateLimitResponse(response.status, response.headers))
+        await this.#observe(owner, url, response, failureData, "not-applied");
+      void response.body?.cancel().catch(() => undefined);
+      const code = limited
+        ? "GH_RATE_LIMITED"
+        : response.status === 401
+          ? "GH_UNAUTHORIZED"
+          : response.status === 403
+            ? "GH_FORBIDDEN"
+            : response.status === 404
+              ? "GH_NOT_FOUND"
+              : response.status >= 500
+                ? "GH_SERVER_ERROR"
+                : "GH_HTTP_ERROR";
+      throw new GithubApiError(
+        code,
+        response.status >= 400 && response.status < 500 ? "not-applied" : effect,
+        response.status,
+        limited ? rateLimitInfoFromHeaders(response.headers, Date.now(), true) : undefined,
+        errorDetail(failureData, token),
+      );
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    const bytes =
+      response.status === 204 || response.status === 205 || method === "HEAD"
+        ? new Uint8Array()
+        : await readBytes(response, signal, effect, maximumResponseBytes);
+    const next = nextPage(response.headers, effect);
+    if (
+      contentType.length > 256 ||
+      /[\r\n]/.test(contentType) ||
+      contentType.includes(token) ||
+      Buffer.from(bytes).includes(Buffer.from(token)) ||
+      next?.includes(token)
+    )
+      throw new GithubApiError("GH_CREDENTIAL_IN_RESPONSE", effect);
+    if (new URL(initialUrl).pathname === "/graphql") {
+      let data: unknown;
+      try {
+        data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      } catch {
+        /* Ordinary JSON validation retains its owning failure below. */
+      }
+      if (isGithubRateLimitResponse(response.status, response.headers, data)) {
+        await this.#observe(owner, initialUrl, response, data, effect);
+        throw new GithubApiError(
+          "GH_RATE_LIMITED",
+          effect,
+          response.status,
+          rateLimitInfoFromHeaders(response.headers, Date.now(), true),
+        );
+      }
+    }
+    return { status: response.status, contentType, bytes, ...(next ? { next } : {}) };
+  }
+}

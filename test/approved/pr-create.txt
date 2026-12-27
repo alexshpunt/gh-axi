@@ -1,0 +1,6 @@
+exit code: 0
+created: #6
+url: "https://github.com/octo/app/pull/6"
+branch: export -> trunk
+help[1]:
+  Run `gh-axi ci wait 6` in the background

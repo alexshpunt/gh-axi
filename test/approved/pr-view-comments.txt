@@ -1,0 +1,39 @@
+exit code: 0
+number: 5
+title: Add the export
+state: open
+url: "https://github.com/octo/app/pull/5"
+author: ann
+branch: export -> main
+commit: "1111111111111111111111111111111111111111"
+changes: +120 -8 in 4 files
+conflicts: no
+review: changes_requested
+ci: failed
+checks: "2 passed, 1 failed, 0 pending, 1 skipped"
+failed[1]{name,run}:
+  CI / test,9
+discussion: "1 comments, 1 reviews, 1 open threads"
+open_threads[1]{file,reply_to,thread}:
+  "src/export.ts:40",71,PRRT_2
+body:
+  Adds the export.
+
+  - CSV
+  - JSON
+comment 2h ago by ben:
+  Does it need a test?
+review (changes_requested) by eva:
+  One problem.
+src/export.ts:40 by eva:
+  This fails for an empty list.
+src/export.ts:40 by ann:
+  I will fix it.
+
+  help[1]:
+    Not a command
+help[4]:
+  Run `gh-axi run view 9`
+  Run `gh-axi api repos/octo/app/pulls/5/comments/<reply_to>/replies -f body='<text>'` to answer in a thread
+  Run `gh-axi api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<thread>"}) { thread { isResolved } } }'` to resolve a thread
+  Run `gh-axi pr diff 5`
