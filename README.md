@@ -1,5 +1,86 @@
 # gh-axi
 
-A GitHub CLI for coding agents, on top of `gh`. The user selects the account that agents work under.
+A GitHub CLI for coding agents, on top of `gh`. The user selects the GitHub account that agents work under. It works in each agent that can run a shell command, such as Pi, Claude Code and Codex.
 
-There is no code yet. The Linear project `gh-axi` holds the plan.
+- `gh-axi pr`, `run`, `ci` and `api` give short output with the next command. Run `gh-axi --help` for the list.
+- All other commands go to `gh` with the same arguments and exit code, under the selected account.
+- `git` and `gh` in the shells of an agent also use the selected account. The terminals of the user do not change.
+
+gh-axi runs on Linux and WSL. It needs Node.js 24, `git`, `gh` and `flock`.
+
+## Install
+
+```bash
+npm install
+npm install --global .
+```
+
+The global command is a link to this folder. After an update, run `npm run build`.
+
+## Accounts
+
+Only the user can change accounts, in an own terminal. gh-axi refuses a change from an agent.
+
+```bash
+gh-axi accounts add app bot --app-id 123456 --key ~/keys/bot.pem   # a GitHub App
+gh-axi accounts add browser me --client-id Iv1.example             # a login in the browser
+gh-axi accounts add token me                                       # asks for a token
+gh-axi accounts default bot
+gh-axi accounts use octo/app me                                    # another account for one repository
+gh-axi status                                                      # the account in this folder
+```
+
+- The first account becomes the default account.
+- If a login fails, the command fails. gh-axi never uses another account in its place.
+- The setting prevents mistakes. It is not a security boundary, because an agent runs as the same system user.
+
+## Agent setup
+
+Agents get `git` and `gh` from the folder `shims`. In the examples, replace `/path/to/gh-axi` with this folder.
+
+**Pi**: add this folder to `packages` in `~/.pi/agent/settings.json`.
+
+**Claude Code**: add a hook to `SessionStart` in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": [
+    {
+      "type": "command",
+      "command": "echo '. \"/path/to/gh-axi/shims/bash-env\"' >> \"$CLAUDE_ENV_FILE\""
+    }
+  ]
+}
+```
+
+**Codex**: add this to `~/.codex/config.toml`:
+
+```toml
+[shell_environment_policy]
+set = { BASH_ENV = "/path/to/gh-axi/shims/bash-env" }
+```
+
+To check an agent, let it run `gh-axi status`. The line `git` tells if `git` and `gh` use the account.
+
+## Settings
+
+The folder `~/.config/gh-axi` holds the accounts, the logins and the optional file `config.json`:
+
+```json
+{ "rerunGate": "/path/to/gate/gh" }
+```
+
+`rerunGate` is a program that gets each `gh` command about a CI rerun. It must refuse the command, or run the next `gh` on `PATH`.
+
+## CI events
+
+- `gh-axi ci wait` waits for the CI of a commit, branch, PR or run. Start it in the background. The exit code is 0 if CI passed, 1 if it failed, 3 if it did not end in time and 4 if there is no CI.
+- `gh-axi ci listen` prints the CI events of the projects in the nearest `.linear-project` file that has `"listen": "ci"`, and then ends. The GitHub broker service keeps an event until this command has printed it, so no event is lost between two calls.
+
+## Development
+
+```bash
+npm run check   # format, lint, types and tests
+```
+
+The tests run the real program against a GitHub server on this machine. The files in `test/approved` hold the output that the user approved. To write them again, run the tests with `GH_AXI_WRITE_APPROVED=1`, and show the difference to the user before you commit it.
