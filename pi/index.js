@@ -13,6 +13,8 @@ export default function ghAxi() {
     .split(path.delimiter)
     .filter((folder) => folder !== shims);
   process.env.PATH = [shims, ...folders].join(path.delimiter);
+  // Without a level Bash treats the stdin of a child of Node.js as a remote login and ignores BASH_ENV.
+  process.env.SHLVL ??= "1";
   if (process.env.BASH_ENV !== bashEnv) {
     if (process.env.BASH_ENV) process.env.GH_AXI_ORIGINAL_BASH_ENV = process.env.BASH_ENV;
     process.env.BASH_ENV = bashEnv;

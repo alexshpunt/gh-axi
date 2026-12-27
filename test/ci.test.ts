@@ -62,7 +62,7 @@ test("ci wait ends with 0 when the CI of the current commit passed", async (t) =
   const box = await withChecks(t, "none", "queued", "running", "passed");
   const result = await wait(box);
   assert.equal(result.code, 0, result.stdout);
-  assert.equal(box.github.requests.length, 5);
+  assert.equal(box.github.requests.length, 4);
 });
 
 test("ci wait ends with 1 when CI failed, also after a failure of GitHub", async (t) => {

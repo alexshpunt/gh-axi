@@ -143,6 +143,8 @@ exit "\${FAKE_GH_EXIT:-0}"
         "/usr/bin",
         "/bin",
       ].join(":"),
+      // Without a level Bash treats a socket on stdin as a remote login and ignores BASH_ENV.
+      SHLVL: "1",
       HOME: path.join(this.directory, "home"),
       TMPDIR: path.join(this.directory, "tmp"),
       XDG_RUNTIME_DIR: path.join(this.directory, "run"),

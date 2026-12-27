@@ -40,11 +40,13 @@ function requireUser(): void {
 }
 
 async function askSecret(prompt: string): Promise<string> {
-  process.stderr.write(prompt);
   const muted = new Writable({ write: (_chunk, _encoding, done) => done() });
   const terminal = createInterface({ input: process.stdin, output: muted, terminal: true });
   try {
-    return (await terminal.question("")).trim();
+    const answer = terminal.question("");
+    // Now the terminal does not show what the user types.
+    process.stderr.write(prompt);
+    return (await answer).trim();
   } finally {
     terminal.close();
     process.stderr.write("\n");
