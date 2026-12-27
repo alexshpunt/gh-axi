@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { repositoryKey } from "./accounts/store.ts";
 import { usage } from "./errors.ts";
+import { questionEnvironment } from "./shims/executable.ts";
 
 /** Flags without a value. After any other flag, an argument is the value of that flag. */
 const SWITCHES = new Set([
@@ -96,7 +97,7 @@ export function checkoutRepository(
   const result = spawnSync(
     git,
     [...globalOptions, "config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"],
-    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    { cwd, env: questionEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
   );
   const remotes = new Map<string, { repository?: string; base?: string }>();
   for (const line of (result.stdout ?? "").split("\n")) {

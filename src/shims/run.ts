@@ -6,7 +6,7 @@ import { findRepository, selectedAccess } from "../context.ts";
 import { errorText } from "../errors.ts";
 import { checkoutRepository, gitGlobalOptions, parseRepository } from "../repository.ts";
 import { readSettings } from "../settings.ts";
-import { findExecutable, shimDirectory } from "./executable.ts";
+import { enterShim, findExecutable, shimDirectory } from "./executable.ts";
 
 /** Set for the `gh` that the rerun gate starts, so the shim does not ask the gate again. */
 const GATE_PASSED = "GH_AXI_GATE_PASSED";
@@ -140,6 +140,7 @@ export async function runShim(
   run: (args: readonly string[]) => Promise<number>,
 ): Promise<void> {
   try {
+    enterShim(name);
     process.exitCode = await run(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(`gh-axi ${name}: ${errorText(error)}\n`);

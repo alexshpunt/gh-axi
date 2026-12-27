@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { Sandbox } from "./support.ts";
+import { Sandbox, shims } from "./support.ts";
 
 const author = "git log -1 --format='%an <%ae> %cn <%ce>'";
 /** The approval gate for CI reruns of this machine. */
@@ -36,6 +36,27 @@ test("a login shell of an agent also has the shims", async (t) => {
   await writeFile(path.join(box.directory, "home/.profile"), "PATH=/usr/bin:$PATH\n");
   const { stdout } = await box.spawn("bash", ["-lc", "command -v git"], { env });
   assert.equal(stdout.trim(), path.resolve(import.meta.dirname, "../shims/git"));
+});
+
+test("a loop with another wrapper of git and gh ends with an error", async (t) => {
+  const box = await Sandbox.create(t);
+  await box.account("work");
+  const wrappers = path.join(box.directory, "wrappers");
+  const calls = path.join(box.directory, "calls");
+  await mkdir(wrappers);
+  for (const name of ["git", "gh"])
+    // The limit of calls keeps a failure of this test small.
+    await writeFile(
+      path.join(wrappers, name),
+      `#!/bin/bash\necho >>'${calls}'\n[ "$(wc -l <'${calls}')" -gt 100 ] && exit 99\nexec '${path.join(shims, name)}' "$@"\n`,
+      { mode: 0o755 },
+    );
+  const env = { PATH: `${wrappers}:${box.env.PATH}` };
+  for (const command of ["git status", "gh release list -R octo/app"]) {
+    const result = await box.shell(command, { env });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /started itself again and again/u);
+  }
 });
 
 test("git gets the login of the account that is selected for the repository", async (t) => {
