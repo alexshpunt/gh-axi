@@ -1,5 +1,5 @@
 import { parseShared, positiveInteger } from "../arguments.ts";
-import { checkState } from "../checks.ts";
+import { CANCELLED, checkState, isCancelled } from "../checks.ts";
 import { type CommandContext, commandContext } from "../context.ts";
 import { usage } from "../errors.ts";
 import { GithubApiError } from "../github/client.ts";
@@ -174,6 +174,7 @@ async function view(args: readonly string[]): Promise<Output> {
     workflow: run.name ?? "",
     title: run.display_title,
     state,
+    ...(isCancelled(run.conclusion) ? CANCELLED : {}),
     branch: run.head_branch ?? "",
     commit: run.head_sha,
     url: run.html_url,

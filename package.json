@@ -39,7 +39,7 @@
   },
   "pi": {
     "extensions": [
-      "./pi/index.js"
+      "./pi/index.ts"
     ]
   }
 }

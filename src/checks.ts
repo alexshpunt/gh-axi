@@ -8,6 +8,7 @@ export interface Check {
   readonly state: CheckState;
   /** ID of the workflow run, if GitHub Actions made the check. */
   readonly run?: number;
+  readonly cancelled: boolean;
 }
 export interface CommitChecks {
   readonly commit: string;
@@ -96,12 +97,22 @@ export function checkState(
   return failures.includes(value) ? "failed" : "pending";
 }
 
+export const isCancelled = (conclusion?: string | null) =>
+  conclusion?.toLowerCase() === "cancelled";
+
+/** Cancelled CI did not pass, but the agent must not look for a defect. */
+export const CANCELLED = {
+  cancelled: "CI was cancelled, for example because of a newer commit",
+};
+
 function toCheck(node: CheckNode): Check {
-  if (node.context !== undefined) return { name: node.context, state: checkState(node.state) };
+  if (node.context !== undefined)
+    return { name: node.context, state: checkState(node.state), cancelled: false };
   const run = node.checkSuite?.workflowRun;
   return {
     name: run ? `${run.workflow.name} / ${node.name}` : (node.name ?? ""),
     state: checkState(node.status, node.conclusion),
+    cancelled: isCancelled(node.conclusion),
     ...(run ? { run: run.databaseId } : {}),
   };
 }
@@ -119,6 +130,7 @@ function runsWithoutChecks(suites: readonly CheckSuite[], checks: readonly Check
       newest.set(workflow.name, {
         name: workflow.name,
         state: checkState(status, conclusion),
+        cancelled: isCancelled(conclusion),
         run,
       });
   }
@@ -170,6 +182,7 @@ export function checksOutput({ state, checks }: CommitChecks): Record<string, un
           checks: `${count("passed")} passed, ${failed.length} failed, ${count("pending")} pending, ${count("skipped")} skipped`,
         }
       : {}),
+    ...(state === "failed" && failed.every((check) => check.cancelled) ? CANCELLED : {}),
     ...(failed.length > 0
       ? { failed: failed.map((check) => ({ name: check.name, run: check.run ?? "" })) }
       : {}),

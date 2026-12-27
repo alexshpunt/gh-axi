@@ -36,23 +36,28 @@ function isExecutable(file: string): boolean {
   }
 }
 
-/** Find the real `git` or `gh` on PATH, behind the shims and the given wrapper. */
-export function findExecutable(name: "git" | "gh", wrapper?: string): string {
+/** The folders on PATH that have the program, without the given wrapper, in the order of PATH. */
+function* foldersWith(name: "git" | "gh", wrapper?: string): Generator<string> {
   const skipped = wrapper && existsSync(wrapper) ? realpathSync(wrapper) : undefined;
   for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (!path.isAbsolute(directory) || existsSync(path.join(directory, MARKER))) continue;
     const candidate = path.join(directory, name);
-    if (isExecutable(candidate) && realpathSync(candidate) !== skipped) return candidate;
+    if (directory && isExecutable(candidate) && realpathSync(candidate) !== skipped)
+      yield directory;
   }
+}
+
+/** Find the real `git` or `gh` on PATH, behind the shims and the given wrapper. */
+export function findExecutable(name: "git" | "gh", wrapper?: string): string {
+  for (const directory of foldersWith(name, wrapper))
+    if (path.isAbsolute(directory) && !existsSync(path.join(directory, MARKER)))
+      return path.join(directory, name);
   throw new Error(`${name} is not installed, or it is not on PATH.`);
 }
 
-/** Tells if `git` and `gh` of this shell are the shims. */
-export function shimsAreActive(): boolean {
+/** Tells if `git` and `gh` of this shell are the shims. The rerun gate can be before them. */
+export function shimsAreActive(rerunGate?: string): boolean {
   return (["git", "gh"] as const).every((name) => {
-    const first = (process.env.PATH ?? "")
-      .split(path.delimiter)
-      .find((directory) => directory && isExecutable(path.join(directory, name)));
+    const [first] = foldersWith(name, rerunGate);
     return first !== undefined && existsSync(path.join(first, MARKER));
   });
 }

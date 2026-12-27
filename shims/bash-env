@@ -1,7 +1,11 @@
 # Bash reads this file in the shells of an agent (BASH_ENV). It puts git and gh of gh-axi first on
 # PATH, also after a login profile changed PATH.
-if [ -n "${GH_AXI_ORIGINAL_BASH_ENV:-}" ] && [ -r "$GH_AXI_ORIGINAL_BASH_ENV" ]; then
+# The original file can load this file again, for example after a reload of Pi. The variable stops
+# that loop. It is not exported, so a child shell loads the original file too.
+if [ -z "${_gh_axi_loading:-}" ] && [ -r "${GH_AXI_ORIGINAL_BASH_ENV:-}" ]; then
+  _gh_axi_loading=1
   . "$GH_AXI_ORIGINAL_BASH_ENV"
+  unset _gh_axi_loading
 fi
 _gh_axi_shims="${BASH_SOURCE[0]%/*}"
 case "$PATH" in
