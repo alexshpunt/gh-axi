@@ -36,7 +36,7 @@ gh-axi status                                                      # the account
 
 ## Agent setup
 
-Agents get `git` and `gh` from the folder `shims`. In the examples, replace `/path/to/gh-axi` with this folder.
+Agents get `git`, `gh` and `gh-axi` from the folder `shims`. An agent does not need the global install. In the examples, replace `/path/to/gh-axi` with this folder.
 
 **Pi**: add this folder to `packages` in `~/.pi/agent/settings.json`.
 
