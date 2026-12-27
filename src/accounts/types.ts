@@ -51,6 +51,5 @@ export interface AuthOptions {
   /** Upstream quota owner hint, never proof of account identity. */
   readonly quotaOwner?: string;
   readonly fetcher?: typeof fetch;
-  readonly now?: () => number;
   readonly signal?: AbortSignal;
 }

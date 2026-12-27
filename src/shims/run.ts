@@ -35,22 +35,8 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** Add settings to the environment of Git, after those that the caller already set there. */
-function addGitConfig(env: NodeJS.ProcessEnv, entries: readonly (readonly [string, string])[]) {
-  let count = Number(env.GIT_CONFIG_COUNT ?? 0);
-  if (!Number.isSafeInteger(count) || count < 0)
-    throw new Error("GIT_CONFIG_COUNT is not a valid number.");
-  for (const [key, value] of entries) {
-    env[`GIT_CONFIG_KEY_${count}`] = key;
-    env[`GIT_CONFIG_VALUE_${count}`] = value;
-    count++;
-  }
-  env.GIT_CONFIG_COUNT = String(count);
-}
-
 function gitEnvironment(identity: GithubIdentity): NodeJS.ProcessEnv {
-  const helper = path.join(shimDirectory, "git-credential-gh-axi");
-  const env: NodeJS.ProcessEnv = {
+  return {
     ...process.env,
     GH_TOKEN: "",
     GITHUB_TOKEN: "",
@@ -60,30 +46,38 @@ function gitEnvironment(identity: GithubIdentity): NodeJS.ProcessEnv {
     GIT_COMMITTER_NAME: identity.name,
     GIT_COMMITTER_EMAIL: identity.email,
   };
+}
+
+/** Options of `git` for the identity and the login of the selected account. */
+function gitOptions(identity: GithubIdentity): string[] {
+  const helper = path.join(shimDirectory, "git-credential-gh-axi");
   const command = `!${shellQuote(process.execPath)} ${shellQuote(helper)}`;
-  addGitConfig(env, [
-    ...GIT_HOSTS.flatMap((host): [string, string][] => [
+  const settings = [
+    ...GIT_HOSTS.flatMap((host) => [
       // The empty value removes the helpers of the user.
-      [`credential.https://${host}.helper`, ""],
-      [`credential.https://${host}.helper`, command],
-      [`credential.https://${host}.username`, "x-access-token"],
+      `credential.https://${host}.helper=`,
+      `credential.https://${host}.helper=${command}`,
+      `credential.https://${host}.username=x-access-token`,
       // The helper selects the account by the repository in the path.
-      [`credential.https://${host}.useHttpPath`, "true"],
-      [`http.https://${host}.extraHeader`, ""],
-      [`url.https://${host}/.insteadOf`, `git@${host}:`],
-      [`url.https://${host}/.insteadOf`, `ssh://git@${host}/`],
+      `credential.https://${host}.useHttpPath=true`,
+      `http.https://${host}.extraHeader=`,
+      `url.https://${host}/.insteadOf=git@${host}:`,
+      `url.https://${host}/.insteadOf=ssh://git@${host}/`,
     ]),
-    ["user.name", identity.name],
-    ["user.email", identity.email],
-  ]);
-  return env;
+    `user.name=${identity.name}`,
+    `user.email=${identity.email}`,
+  ];
+  return settings.flatMap((setting) => ["-c", setting]);
 }
 
 /** `git` with the identity and the credentials of the selected account. */
 export async function runGit(args: readonly string[]): Promise<number> {
   const git = findExecutable("git");
-  const { account } = await selectedAccess(checkoutRepository(git, gitGlobalOptions(args)));
-  return forward(git, args, gitEnvironment(account.identity));
+  const given = gitGlobalOptions(args);
+  const { identity } = (await selectedAccess(checkoutRepository(git, given))).account;
+  // Git uses the last setting, and `gh repo clone` gives its own login helper with `-c`.
+  const all = [...given, ...gitOptions(identity), ...args.slice(given.length)];
+  return forward(git, all, gitEnvironment(identity));
 }
 
 /** `gh` with the token of the selected account. */

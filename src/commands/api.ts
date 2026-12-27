@@ -91,7 +91,9 @@ export async function api(args: readonly string[]): Promise<Output> {
       "Run `gh-axi api graphql -f query='{ viewer { login } }'`",
     ]);
   const isGraphql = /^\/?graphql$/u.test(target);
-  if (isGraphql && values.paginate) throw new PassThrough();
+  // `gh` can send a GET request with a body.
+  const isGetWithInput = values.method?.toUpperCase() === "GET" && values.input !== undefined;
+  if ((isGraphql && values.paginate) || isGetWithInput) throw new PassThrough();
   const fields: Record<string, unknown> = {};
   for (const field of values["raw-field"] ?? []) setField(fields, field, false);
   for (const field of values.field ?? []) setField(fields, field, true);
@@ -121,7 +123,7 @@ export async function api(args: readonly string[]): Promise<Output> {
     if (method !== "GET") throw usage("--paginate works only with GET.");
     return show(JSON.stringify(await readPages(client, route)), values.full);
   }
-  const body = method === "GET" ? undefined : (input ?? (hasFields ? fields : undefined));
+  const body = input ?? (hasFields && method !== "GET" ? fields : undefined);
   const response = await client.request(method, route, body);
   if (response.bytes.length === 0) return { status: response.status, result: "done" };
   let content: string;

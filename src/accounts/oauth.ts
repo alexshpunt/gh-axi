@@ -234,14 +234,10 @@ function deviceError(data: JsonObject): never {
 export async function deviceLogin(
   clientId: string,
   onCode: (code: DeviceCode) => void | Promise<void>,
-  options: AuthOptions & {
-    wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
-  },
+  options: AuthOptions,
 ): Promise<BrowserSecret> {
   check(options.signal);
   validClient(clientId);
-  if (typeof onCode !== "function") fail("GH_AUTH_INVALID_INPUT");
-  const now = options.now ?? Date.now;
   const first = await postForm(deviceEndpoint, { client_id: clientId }, options);
   if (first.error !== undefined) deviceError(first);
   if (
@@ -254,7 +250,7 @@ export async function deviceLogin(
     (first.interval !== undefined && (!positiveSeconds(first.interval) || first.interval > 86_400))
   )
     fail("GH_AUTH_RESPONSE_INVALID");
-  const expiresAt = deadline(now(), first.expires_in);
+  const expiresAt = deadline(Date.now(), first.expires_in);
   let interval = (first.interval ?? 5) * 1000;
   const expirySignal = AbortSignal.timeout(first.expires_in * 1000);
   const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), expirySignal]);
@@ -268,11 +264,11 @@ export async function deviceLogin(
     );
     check(signal);
     for (;;) {
-      const remaining = expiresAt - now();
+      const remaining = expiresAt - Date.now();
       if (remaining <= 0) fail("GH_AUTH_DEVICE_EXPIRED");
-      await waitFor((options.wait ?? pause)(Math.min(interval, remaining), signal), signal);
+      await waitFor(pause(Math.min(interval, remaining), signal), signal);
       check(signal);
-      if (now() >= expiresAt) fail("GH_AUTH_DEVICE_EXPIRED");
+      if (Date.now() >= expiresAt) fail("GH_AUTH_DEVICE_EXPIRED");
       const data = await postForm(
         tokenEndpoint,
         {
@@ -282,7 +278,7 @@ export async function deviceLogin(
         },
         operation,
       );
-      if (now() >= expiresAt) fail("GH_AUTH_DEVICE_EXPIRED");
+      if (Date.now() >= expiresAt) fail("GH_AUTH_DEVICE_EXPIRED");
       if (data.error === "authorization_pending") continue;
       if (data.error === "slow_down") {
         if (data.interval !== undefined && !positiveSeconds(data.interval))
@@ -291,7 +287,7 @@ export async function deviceLogin(
         continue;
       }
       if (data.error !== undefined) deviceError(data);
-      return parseToken(data, now());
+      return parseToken(data, Date.now());
     }
   } catch (error) {
     check(options.signal);
@@ -321,10 +317,9 @@ export async function refreshUserToken(
   if (!isDeviceCredential(secret)) fail("GH_AUTH_INVALID_INPUT");
   if (secret.refreshToken === undefined) fail("GH_AUTH_REFRESH_REQUIRED");
   if (!credential(secret.refreshToken)) fail("GH_AUTH_INVALID_INPUT");
-  const now = options.now ?? Date.now;
   if (secret.refreshExpiresAt !== undefined) {
     if (!Number.isSafeInteger(secret.refreshExpiresAt)) fail("GH_AUTH_INVALID_INPUT");
-    if (secret.refreshExpiresAt <= now()) fail("GH_AUTH_REFRESH_EXPIRED");
+    if (secret.refreshExpiresAt <= Date.now()) fail("GH_AUTH_REFRESH_EXPIRED");
   }
   const data = await postForm(
     tokenEndpoint,
@@ -332,7 +327,7 @@ export async function refreshUserToken(
     options,
   );
   if (data.error !== undefined) fail("GH_AUTH_REFRESH_REJECTED");
-  const next = parseToken(data, now());
+  const next = parseToken(data, Date.now());
   if (!next.refreshToken || next.refreshToken === secret.refreshToken)
     fail("GH_AUTH_RESPONSE_INVALID");
   return next;

@@ -53,6 +53,14 @@ test("git gets the login of the account that is selected for the repository", as
   assert.equal(await fill("https://example.com/octo/app.git"), undefined);
   assert.equal(await fill("https://gist.github.com/0123abcd.git"), "token-of-work");
 
+  // `gh repo clone` and `gh pr checkout` give Git their own login helper in this way.
+  const helper = "!f() { echo username=human; echo password=personal; }; f";
+  const options = `-c credential.helper= -c 'credential.https://github.com.helper=${helper}'`;
+  const url = "printf 'url=https://github.com/octo/app.git\\n\\n'";
+  const withHelper = await box.shell(`${url} | git ${options} credential fill`);
+  assert.match(withHelper.stdout, /^password=token-of-work$/mu);
+  assert.match((await box.shell("git --version")).stdout, /^git version/u);
+
   const lib = await box.checkout("lib", "git@github.com:octo/lib.git");
   await box.shell("git commit -q --allow-empty -m Agent", { cwd: lib });
   assert.match((await box.shell(author, { cwd: lib })).stdout, /^Name of other/u);
@@ -62,8 +70,8 @@ test("git gets the login of the account that is selected for the repository", as
     /^Name of other/u,
   );
   // SSH would use the key of the user.
-  const url = await box.shell("git remote get-url origin", { cwd: lib });
-  assert.equal(url.stdout.trim(), "https://github.com/octo/lib.git");
+  const remote = await box.shell("git remote get-url origin", { cwd: lib });
+  assert.equal(remote.stdout.trim(), "https://github.com/octo/lib.git");
 });
 
 test("an App account gives its token to git and gh", async (t) => {

@@ -11,7 +11,6 @@ import {
 
 interface AppAuthOptions {
   fetcher?: typeof fetch;
-  now?: () => number;
   coordinator: GithubRequestCoordinator;
 }
 
@@ -98,7 +97,6 @@ export class GithubAppAuth {
   #config: AppConfig;
   #fetch: typeof fetch;
   readonly #coordinator: GithubRequestCoordinator;
-  #now: () => number;
   #identity?: BotIdentity;
   #token?: InstallationToken;
   #refresh?: Promise<InstallationToken>;
@@ -109,14 +107,10 @@ export class GithubAppAuth {
     this.#config = parseAppConfig(config);
     this.#coordinator = options.coordinator;
     this.#fetch = options.fetcher ?? fetch;
-    this.#now = options.now ?? Date.now;
   }
 
   get quotaOwner(): string {
     return `installation:${this.#config.appId}:${this.#config.installationId}`;
-  }
-  get signal(): AbortSignal {
-    return this.#lifetime.signal;
   }
   /** Read the verified identity. Throws until initialization succeeds. */
   get identity(): BotIdentity {
@@ -141,7 +135,7 @@ export class GithubAppAuth {
   /** Refresh two minutes early. A cancelled waiter does not poison other requests. */
   async getToken(signal?: AbortSignal): Promise<InstallationToken> {
     check(signal);
-    if (this.#token && this.#token.expiresAt > this.#now() + 120_000) return { ...this.#token };
+    if (this.#token && this.#token.expiresAt > Date.now() + 120_000) return { ...this.#token };
     if (!this.#refresh) {
       const lifetime = this.#lifetime.signal;
       const refresh = this.#mint(lifetime).finally(() => {
@@ -211,7 +205,7 @@ export class GithubAppAuth {
       typeof credential.token !== "string" ||
       !credential.token ||
       !Number.isFinite(expiresAt) ||
-      expiresAt <= this.#now() + 120_000
+      expiresAt <= Date.now() + 120_000
     )
       throw new Error("GitHub returned an invalid installation credential.");
     check(signal);
@@ -220,7 +214,7 @@ export class GithubAppAuth {
   }
 
   async #jwt(signal: AbortSignal): Promise<string> {
-    return signAppJwt(this.#config, this.#now, signal);
+    return signAppJwt(this.#config, signal);
   }
 
   async #request(
@@ -266,14 +260,11 @@ export type AppRegistrationConfig = Pick<AppConfig, "appId" | "privateKeyPath">;
 export interface GithubInstallationChoice {
   readonly id: number;
   readonly account: string;
-  readonly repositories: "all" | "selected";
-  readonly suspended: boolean;
 }
 export class GithubAppRegistration {
   readonly #config: AppRegistrationConfig;
   readonly #fetch: typeof fetch;
   readonly #coordinator: GithubRequestCoordinator;
-  readonly #now: () => number;
   constructor(config: AppRegistrationConfig, options: AppAuthOptions) {
     if (!isRegistrationConfig(config))
       throw new Error(
@@ -281,20 +272,14 @@ export class GithubAppRegistration {
       );
     this.#config = { ...config };
     this.#fetch = options.fetcher ?? fetch;
-    this.#now = options.now ?? Date.now;
     this.#coordinator = options.coordinator;
   }
-  async listInstallations(
-    page = 1,
-    signal?: AbortSignal,
-  ): Promise<{ installations: GithubInstallationChoice[]; hasMore: boolean }> {
-    if (!Number.isSafeInteger(page) || page < 1 || page > 1000)
-      throw new Error("Invalid installation page.");
-    const lifetime = signal ?? new AbortController().signal;
+  async listInstallations(): Promise<GithubInstallationChoice[]> {
+    const lifetime = new AbortController().signal;
     const data = await requestAppJson(
       this.#fetch,
-      `/app/installations?per_page=20&page=${page}`,
-      await signAppJwt(this.#config, this.#now, lifetime),
+      "/app/installations?per_page=20",
+      await signAppJwt(this.#config, lifetime),
       lifetime,
       "GET",
       this.#coordinator,
@@ -302,7 +287,7 @@ export class GithubAppRegistration {
     );
     if (!Array.isArray(data) || data.length > 20)
       throw new Error("GitHub returned invalid installation metadata.");
-    const installations = data.map((value): GithubInstallationChoice => {
+    return data.map((value): GithubInstallationChoice => {
       const item = value as Record<string, unknown> | null;
       const account = item?.account as Record<string, unknown> | null;
       if (
@@ -311,27 +296,15 @@ export class GithubAppRegistration {
         Number(item.id) <= 0 ||
         !account ||
         typeof account.login !== "string" ||
-        !/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/u.test(account.login) ||
-        !["all", "selected"].includes(String(item.repository_selection)) ||
-        !(item.suspended_at === null || typeof item.suspended_at === "string")
+        !/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/u.test(account.login)
       )
         throw new Error("GitHub returned invalid installation metadata.");
-      return {
-        id: Number(item.id),
-        account: account.login,
-        repositories: item.repository_selection as "all" | "selected",
-        suspended: item.suspended_at !== null,
-      };
+      return { id: Number(item.id), account: account.login };
     });
-    return { installations, hasMore: data.length === 20 };
   }
 }
 
-async function signAppJwt(
-  config: AppRegistrationConfig,
-  clock: () => number,
-  signal: AbortSignal,
-): Promise<string> {
+async function signAppJwt(config: AppRegistrationConfig, signal: AbortSignal): Promise<string> {
   check(signal);
   let file: Awaited<ReturnType<typeof open>> | undefined;
   let bytes: Buffer | undefined;
@@ -361,7 +334,7 @@ async function signAppJwt(
     const key = createPrivateKey(bytes.subarray(0, size));
     if (key.asymmetricKeyType !== "rsa") throw new Error("App JWTs require an RSA key");
     check(signal);
-    const now = Math.floor(clock() / 1000);
+    const now = Math.floor(Date.now() / 1000);
     const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
     const claims = Buffer.from(
       JSON.stringify({ iat: now - 60, exp: now + 540, iss: String(config.appId) }),

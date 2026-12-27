@@ -70,7 +70,7 @@ async function addApp(
   let installationId = positiveInteger(values["installation-id"], 0, "--installation-id");
   if (!installationId) {
     const registration = new GithubAppRegistration({ appId, privateKeyPath }, options);
-    const { installations } = await registration.listInstallations();
+    const installations = await registration.listInstallations();
     const [only] = installations;
     if (!only || installations.length > 1)
       throw usage(

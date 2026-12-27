@@ -29,7 +29,6 @@ export interface GithubCredentials {
   getToken(signal?: AbortSignal): Promise<{ token: string }>;
   /** Non-secret upstream quota owner, independent of the local account name. */
   readonly quotaOwner: string;
-  readonly signal?: AbortSignal;
 }
 
 /** Original response bytes and safe metadata, with no redirect URLs or authentication headers. */
@@ -45,7 +44,6 @@ export class GithubApiError extends Error {
   readonly code: string;
   readonly effect: Effect;
   readonly status?: number;
-  readonly retryAfter?: string;
   readonly metadata?: { readonly rateLimit: GithubRateLimitInfo };
   /** What GitHub said about the refused request, or why the login failed. It holds no secret. */
   readonly detail?: string;
@@ -54,7 +52,6 @@ export class GithubApiError extends Error {
     code: string,
     effect: Effect,
     status?: number,
-    retryAfter?: string,
     rateLimit?: GithubRateLimitInfo,
     detail?: string,
   ) {
@@ -63,7 +60,6 @@ export class GithubApiError extends Error {
     this.code = code;
     this.effect = effect;
     this.status = status;
-    this.retryAfter = retryAfter;
     const safe = safeRateLimitInfo(rateLimit);
     if (safe) this.metadata = Object.freeze({ rateLimit: safe });
     if (detail) this.detail = detail;
@@ -114,17 +110,6 @@ function apiUrl(route: string): string {
   )
     throw new GithubApiError("GH_INVALID_ROUTE", "not-applied");
   return url.href;
-}
-
-function retryAfter(headers: Headers): string | undefined {
-  const value = headers.get("retry-after");
-  if (!value || value.length > 100) return undefined;
-  if (/^\d{1,6}$/.test(value)) return value;
-  if (/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
-    const timestamp = Date.parse(value);
-    if (Number.isFinite(timestamp)) return new Date(timestamp).toUTCString();
-  }
-  return undefined;
 }
 
 function nextPage(headers: Headers, effect: Effect): string | undefined {
@@ -299,10 +284,9 @@ export class GithubClient {
     method: string,
     route: string,
     body?: unknown,
-    signal?: AbortSignal,
   ): Promise<{ data: T; next?: string }> {
     const readOnly = method === "GET" || method === "HEAD" || method === "OPTIONS";
-    return (await this.#json(method, route, body, signal, readOnly)) as { data: T; next?: string };
+    return (await this.#json(method, route, body, readOnly)) as { data: T; next?: string };
   }
 
   /** Make one GraphQL operation; partial data/errors never look like a successful mutation. */
@@ -310,20 +294,18 @@ export class GithubClient {
     query: string,
     variables: Record<string, unknown>,
     operationName?: string,
-    signal?: AbortSignal,
   ): Promise<T> {
     if (typeof query !== "string" || !query.trim() || !isRecord(variables))
       throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
     const readOnly = isGraphqlRead({ query, variables });
     const effect = readOnly ? "not-applied" : "unknown";
     const body = { query, variables, ...(operationName ? { operationName } : {}) };
-    const { data } = await this.#json("POST", "/graphql", body, signal, readOnly);
+    const { data } = await this.#json("POST", "/graphql", body, readOnly);
     if (!isRecord(data)) throw new GithubApiError("GH_INVALID_RESPONSE", effect);
     if (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length > 0))
       throw new GithubApiError(
         "GH_GRAPHQL_ERROR",
         effect,
-        undefined,
         undefined,
         undefined,
         // The transport already refused a response that contains the token.
@@ -338,23 +320,17 @@ export class GithubClient {
    * Only GET follows trusted API redirects or credential-free GitHub download redirects.
    * A response is capped at 25 MiB, and the whole request at 20 seconds.
    */
-  async request(
-    method: string,
-    route: string,
-    body?: unknown,
-    signal?: AbortSignal,
-  ): Promise<GithubResponse> {
-    return this.#send(method, route, body, signal, isRead(method, apiUrl(route), body), true);
+  async request(method: string, route: string, body?: unknown): Promise<GithubResponse> {
+    return this.#send(method, route, body, isRead(method, apiUrl(route), body), true);
   }
 
   async #json(
     method: string,
     route: string,
     body: unknown,
-    signal: AbortSignal | undefined,
     readOnly: boolean,
   ): Promise<{ data: unknown; next?: string }> {
-    const response = await this.#send(method, route, body, signal, readOnly, false);
+    const response = await this.#send(method, route, body, readOnly, false);
     const data =
       response.status === 204 || response.status === 205 || method === "HEAD"
         ? undefined
@@ -377,7 +353,6 @@ export class GithubClient {
         "GH_RATE_STATE_UNSAFE",
         effect,
         response.status,
-        undefined,
         rateLimitInfoFromHeaders(response.headers, Date.now(), true),
       );
     }
@@ -386,7 +361,6 @@ export class GithubClient {
     method: string,
     route: string,
     body: unknown,
-    caller: AbortSignal | undefined,
     readOnly: boolean,
     followDownloads: boolean,
   ): Promise<GithubResponse> {
@@ -404,12 +378,7 @@ export class GithubClient {
       if (typeof encoded !== "string" || Buffer.byteLength(encoded) > maximumRequestBytes)
         throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
     }
-    const timeout = AbortSignal.timeout(requestTimeoutMs);
-    const signal = AbortSignal.any([
-      timeout,
-      ...(caller ? [caller] : []),
-      ...(this.#credentials.signal ? [this.#credentials.signal] : []),
-    ]);
+    const signal = AbortSignal.timeout(requestTimeoutMs);
     let token: string;
     try {
       signal.throwIfAborted();
@@ -419,12 +388,11 @@ export class GithubClient {
       signal.throwIfAborted();
     } catch (error) {
       if (error instanceof GithubRateLimitError)
-        throw new GithubApiError(error.code, "not-applied", undefined, undefined, error.rateLimit);
+        throw new GithubApiError(error.code, "not-applied", undefined, error.rateLimit);
       if (error instanceof GithubNotSentError) throw new GithubApiError(error.code, "not-applied");
       throw new GithubApiError(
         signal.aborted ? cancellationCode(signal) : "GH_AUTH_FAILED",
         "not-applied",
-        undefined,
         undefined,
         undefined,
         // The account layer and the token worker use fixed texts without secrets.
@@ -458,13 +426,7 @@ export class GithubClient {
         );
       } catch (error) {
         if (error instanceof GithubRateLimitError)
-          throw new GithubApiError(
-            error.code,
-            "not-applied",
-            undefined,
-            undefined,
-            error.rateLimit,
-          );
+          throw new GithubApiError(error.code, "not-applied", undefined, error.rateLimit);
         if (error instanceof GithubNotSentError)
           throw new GithubApiError(error.code, "not-applied");
         throw new GithubApiError(
@@ -512,7 +474,6 @@ export class GithubClient {
         code,
         response.status >= 400 && response.status < 500 ? "not-applied" : effect,
         response.status,
-        retryAfter(response.headers),
         limited ? rateLimitInfoFromHeaders(response.headers, Date.now(), true) : undefined,
         errorDetail(failureData, token),
       );
@@ -544,7 +505,6 @@ export class GithubClient {
           "GH_RATE_LIMITED",
           effect,
           response.status,
-          retryAfter(response.headers),
           rateLimitInfoFromHeaders(response.headers, Date.now(), true),
         );
       }

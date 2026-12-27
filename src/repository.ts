@@ -46,10 +46,12 @@ const GIT_VALUE_OPTIONS = new Set([
   "--git-dir",
   "--work-tree",
   "--namespace",
-  "--exec-path",
   "--super-prefix",
   "--config-env",
+  "--attr-source",
 ]);
+/** `git` treats these options as a command. */
+const GIT_COMMAND_OPTIONS = new Set(["--version", "-v", "--help", "-h"]);
 
 /** `owner/repo` of a GitHub URL or a `[github.com/]owner/repo` name, or undefined. */
 export function parseRepository(value: string): string | undefined {
@@ -77,10 +79,11 @@ export function issueNumber(target: string | undefined): number | undefined {
   return match ? Number(match[1] ?? match[2]) : undefined;
 }
 
-/** The leading options of a `git` command line, which select the repository. */
+/** The options of a `git` command line before the command. They select the repository. */
 export function gitGlobalOptions(args: readonly string[]): string[] {
   let index = 0;
-  while (args[index]?.startsWith("-")) index += GIT_VALUE_OPTIONS.has(args[index] ?? "") ? 2 : 1;
+  for (let arg = args[0]; arg?.startsWith("-") && !GIT_COMMAND_OPTIONS.has(arg); arg = args[index])
+    index += GIT_VALUE_OPTIONS.has(arg) ? 2 : 1;
   return args.slice(0, index);
 }
 
