@@ -7,7 +7,7 @@ import { Sandbox } from "./support.ts";
 
 const author = "git log -1 --format='%an <%ae> %cn <%ce>'";
 /** The approval gate for CI reruns of this machine. */
-const gate = path.join(process.env.HOME ?? "", ".pi/agent/bin");
+const gate = process.env.GH_AXI_TEST_GATE ?? path.join(process.env.HOME ?? "", ".pi/agent/bin");
 
 test("commits of an agent have the selected account, and those of the user do not", async (t) => {
   const box = await Sandbox.create(t);
