@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,7 +12,9 @@ export default function ghAxi() {
   const bashEnv = path.join(shims, "bash-env");
   const folders = (process.env.PATH ?? "")
     .split(path.delimiter)
-    .filter((folder) => folder !== shims);
+    .filter((folder) => folder !== shims)
+    // After a reload of Pi the folder of pi-clanker can stay on PATH, but its git and gh fail.
+    .filter((folder) => !existsSync(path.join(folder, "git-credential-clanker")));
   process.env.PATH = [shims, ...folders].join(path.delimiter);
   // Without a level Bash treats the stdin of a child of Node.js as a remote login and ignores BASH_ENV.
   process.env.SHLVL ??= "1";

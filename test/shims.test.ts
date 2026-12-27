@@ -38,6 +38,53 @@ test("a login shell of an agent also has the shims", async (t) => {
   assert.equal(stdout.trim(), path.resolve(import.meta.dirname, "../shims/git"));
 });
 
+test("the shells of Pi work after a reload that replaced pi-clanker", async (t) => {
+  const box = await Sandbox.create(t);
+  await box.account("work");
+  // The rerun gate also sets BASH_ENV, and after a reload each of the two files loads the other one.
+  const other = path.join(box.directory, "other-bash-env");
+  await writeFile(other, `. '${path.join(shims, "bash-env")}'\nOTHER=loaded\n`);
+  const clanker = path.join(box.directory, "clanker");
+  await mkdir(clanker);
+  for (const name of ["git", "gh", "git-credential-clanker"])
+    await writeFile(path.join(clanker, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const script = `
+    const { default: load } = await import(${JSON.stringify(path.join(shims, "../pi/index.js"))});
+    load();
+    const { spawnSync } = await import("node:child_process");
+    const shell = spawnSync("bash", ["-c", 'echo $OTHER; command -v git; git --version']);
+    process.stdout.write(shell.stdout);
+    process.exitCode = shell.status ?? 1;
+  `;
+  const env = { BASH_ENV: other, PATH: `${clanker}:${box.env.PATH}` };
+  const result = await box.spawn(process.execPath, ["--input-type=module", "-e", script], { env });
+  assert.equal(result.code, 0, result.stderr);
+  const [loaded, git, version] = result.stdout.split("\n");
+  assert.deepEqual([loaded, git], ["loaded", path.join(shims, "git")]);
+  assert.match(version ?? "", /^git version/u);
+});
+
+test("the rerun gate before the shims does not hide them", async (t) => {
+  const box = await Sandbox.create(t);
+  await box.account("work");
+  const folder = path.join(box.directory, "gate");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await writeFile(
+    path.join(box.store.directory, "config.json"),
+    JSON.stringify({ rerunGate: path.join(folder, "gh") }),
+  );
+  const inAgent = `PATH="${folder}:${shims}:$PATH" ${box.command}`;
+  assert.match(
+    (await box.shell(`${inAgent} status`)).stdout,
+    /git and gh in this shell use this account/u,
+  );
+  // An agent can have a terminal, so only the shims tell that it is not the user.
+  const change = await box.terminal(`${inAgent} accounts default work`);
+  assert.equal(change.code, 2);
+  assert.match(change.screen, /Only the user can change GitHub accounts/u);
+});
+
 test("a loop with another wrapper of git and gh ends with an error", async (t) => {
   const box = await Sandbox.create(t);
   await box.account("work");

@@ -11,6 +11,7 @@ import { githubFetch } from "../github/api-fetch.ts";
 import { GithubAppAuth, GithubAppRegistration } from "../github/auth.ts";
 import type { GithubRequestCoordinator } from "../github/request-coordinator.ts";
 import type { Output } from "../output.ts";
+import { readSettings } from "../settings.ts";
 import { shimsAreActive } from "../shims/executable.ts";
 
 const ACCOUNTS_HELP = `usage: gh-axi accounts [command]
@@ -32,8 +33,9 @@ commands:
  *
  * Some agents run commands in a terminal, so the shims also tell that the shell belongs to one.
  */
-function requireUser(): void {
-  if (process.stdin.isTTY && process.stdout.isTTY && !shimsAreActive()) return;
+async function requireUser(): Promise<void> {
+  const { rerunGate } = await readSettings();
+  if (process.stdin.isTTY && process.stdout.isTTY && !shimsAreActive(rerunGate)) return;
   throw usage("Only the user can change GitHub accounts, in an own terminal.", [
     "Run `gh-axi status` to see the active account",
     "Ask the user to run this command",
@@ -165,7 +167,7 @@ export async function accounts(args: readonly string[]): Promise<Output> {
   if (!command || command === "list") return list(store);
   if (!["add", "default", "use", "remove"].includes(command))
     throw usage(`Unknown command: accounts ${command}`, ["Run `gh-axi accounts --help`"]);
-  requireUser();
+  await requireUser();
   switch (command) {
     case "add":
       return add(store, rest);
