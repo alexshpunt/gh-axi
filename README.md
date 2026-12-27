@@ -74,7 +74,7 @@ The folder `~/.config/gh-axi` holds the accounts, the logins and the optional fi
 
 ## CI events
 
-- `gh-axi ci wait` waits for the CI of a commit, branch, PR or run. Start it in the background. The exit code is 0 if CI passed, 1 if it failed, 3 if it did not end in time (`--timeout <minutes>`, default 360), 4 if there is no CI and 5 if gh-axi could not read it.
+- `gh-axi ci wait` waits for the CI of a commit, branch, PR or run. Start it in the background. The exit code is 0 if CI passed, 1 if it failed, 3 if it did not end in time (`--timeout <minutes>`, default 360), 4 if there is no CI and 5 if gh-axi could not read it. As in all commands, 2 is a wrong argument. Manual and scheduled runs of the commit count too.
 - `gh-axi ci listen` prints the CI events of the projects in the nearest `.linear-project` file that has `"listen": "ci"`, and then ends. The GitHub broker service keeps an event until this command has printed it, so no event is lost between two calls.
 
 ## Development

@@ -13,7 +13,7 @@ import type { GithubRequestCoordinator } from "../github/request-coordinator.ts"
 import type { Output } from "../output.ts";
 import { shimsAreActive } from "../shims/executable.ts";
 
-export const ACCOUNTS_HELP = `usage: gh-axi accounts [command]
+const ACCOUNTS_HELP = `usage: gh-axi accounts [command]
 Only the user can change accounts, in a terminal.
 
 commands:

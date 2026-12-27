@@ -28,13 +28,19 @@ interface CheckNode {
   readonly context?: string;
   readonly state?: string;
 }
+interface CheckSuite {
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly workflowRun: {
+    readonly databaseId: number;
+    readonly workflow: { readonly name: string };
+  } | null;
+}
 interface ChecksResponse {
   readonly repository: {
     readonly object: {
       readonly oid?: string;
-      readonly checkSuites?: {
-        readonly nodes: readonly { readonly status: string; readonly workflowRun: object | null }[];
-      };
+      readonly checkSuites?: { readonly nodes: readonly CheckSuite[] };
       readonly statusCheckRollup?: {
         readonly contexts: {
           readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null };
@@ -50,7 +56,9 @@ const QUERY = `query($owner: String!, $name: String!, $commit: String!, $after: 
     object(expression: $commit) {
       ... on Commit {
         oid
-        checkSuites(first: 100) { nodes { status workflowRun { databaseId } } }
+        checkSuites(first: 100) {
+          nodes { status conclusion workflowRun { databaseId workflow { name } } }
+        }
         statusCheckRollup {
           contexts(first: 100, after: $after) {
             pageInfo { hasNextPage endCursor }
@@ -98,11 +106,31 @@ function toCheck(node: CheckNode): Check {
   };
 }
 
-/** Read every check of a commit, branch or tag. */
+/**
+ * Runs that GitHub leaves out of the checks: manual and scheduled runs, and runs that failed before
+ * their first job. Only the newest run of a workflow counts, because it replaces the older ones.
+ */
+function runsWithoutChecks(suites: readonly CheckSuite[], checks: readonly Check[]): Check[] {
+  const newest = new Map<string, Check & { run: number }>();
+  for (const { status, conclusion, workflowRun } of suites) {
+    if (!workflowRun) continue;
+    const { databaseId: run, workflow } = workflowRun;
+    if (run > (newest.get(workflow.name)?.run ?? 0))
+      newest.set(workflow.name, {
+        name: workflow.name,
+        state: checkState(status, conclusion),
+        run,
+      });
+  }
+  const known = new Set(checks.map((check) => check.run));
+  return [...newest.values()].filter((check) => !known.has(check.run));
+}
+
+/** Read every check and workflow run of a commit, branch or tag. */
 export async function readChecks(context: CommandContext, commit: string): Promise<CommitChecks> {
   const { client, owner, name, repository } = context;
   const checks: Check[] = [];
-  let runningSuites = 0;
+  let suites: readonly CheckSuite[] = [];
   let oid = commit;
   let after: string | null = null;
   do {
@@ -111,17 +139,17 @@ export async function readChecks(context: CommandContext, commit: string): Promi
     if (!found?.oid)
       throw usage(`${repository} has no commit ${commit}.`, ["Push the commit first: `git push`"]);
     ({ oid } = found);
-    // A workflow run exists before its jobs. Other apps can keep an unused suite open for ever.
-    runningSuites = (found.checkSuites?.nodes ?? []).filter(
-      (suite) => suite.workflowRun && suite.status !== "COMPLETED",
-    ).length;
+    suites = found.checkSuites?.nodes ?? [];
     const contexts = found.statusCheckRollup?.contexts;
     checks.push(...(contexts?.nodes ?? []).map(toCheck));
     after = contexts?.pageInfo.hasNextPage ? contexts.pageInfo.endCursor : null;
   } while (after);
+  checks.push(...runsWithoutChecks(suites, checks));
+  // A workflow run exists before its jobs. Other apps can keep an unused suite open for ever.
+  const isRunning = suites.some((suite) => suite.workflowRun && suite.status !== "COMPLETED");
   const has = (state: CheckState) => checks.some((check) => check.state === state);
   const state =
-    runningSuites > 0 || has("pending")
+    isRunning || has("pending")
       ? "pending"
       : has("failed")
         ? "failed"

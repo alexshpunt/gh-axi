@@ -12,11 +12,16 @@ const checkRun = (name: string, conclusion: string, run: number) => ({
   conclusion,
   checkSuite: { workflowRun: { databaseId: run, workflow: { name: "CI" } } },
 });
+const suite = (run: number, workflow: string, conclusion: string) => ({
+  status: "COMPLETED",
+  conclusion,
+  workflowRun: { databaseId: run, workflow: { name: workflow } },
+});
 const checks = {
   repository: {
     object: {
       oid: HEAD,
-      checkSuites: { nodes: [{ status: "COMPLETED", workflowRun: { databaseId: 9 } }] },
+      checkSuites: { nodes: [suite(9, "CI", "FAILURE")] },
       statusCheckRollup: {
         contexts: {
           pageInfo: { hasNextPage: false, endCursor: null },
@@ -100,7 +105,19 @@ async function withPull(
       return { body: { data: checks } };
     if (query.includes("headRefName: $branch"))
       return {
-        body: { data: { repository: { pullRequests: { nodes: [{ number: 5, state: "OPEN" }] } } } },
+        body: {
+          data: {
+            repository: {
+              pullRequests: {
+                nodes: [
+                  // A fork has a branch with the same name.
+                  { number: 7, state: "OPEN", headRepositoryOwner: { login: "ann" } },
+                  { number: 5, state: "OPEN", headRepositoryOwner: { login: "octo" } },
+                ],
+              },
+            },
+          },
+        },
       };
     if (query.includes("pullRequest(number"))
       return { body: { data: { repository: { pullRequest: { ...pull, body } } } } };
@@ -124,6 +141,16 @@ test("pr view finds the PR of the current branch", async (t) => {
   await box.spawn("git", ["switch", "-qc", "export"]);
   assert.match((await box.run(["pr", "view"])).stdout, /^number: 5$/mu);
   assert.equal((box.github.requests[0]?.body.variables as { branch: string }).branch, "export");
+  const number = async (target: string) => {
+    await box.run(["pr", "view", target]);
+    const request = box.github.requests.findLast(({ body }) =>
+      String(body.query).includes("pullRequest(number"),
+    );
+    return (request?.body.variables as { number: number }).number;
+  };
+  assert.equal(await number("export"), 5);
+  assert.equal(await number("ann:export"), 7);
+  assert.equal((await box.run(["pr", "view", "eva:export"])).code, 2);
 });
 
 test("pr view cuts a long body and saves the complete text", async (t) => {
@@ -375,6 +402,15 @@ test("api sends the method and the fields as gh does", async (t) => {
   ]);
   await last("--paginate", "repos/octo/lib/labels");
   assert.equal(box.github.requests.at(-1)?.token, "token-of-other");
+  // `gh` runs what gh-axi does not know.
+  for (const args of [
+    ["-X", "GET", "search/issues", "--input", "query.json"],
+    ["repos/{owner}/{repo}/branches/{branch}"],
+  ])
+    assert.equal(
+      (await box.run(["api", ...args])).stdout,
+      ["token=token-of-work", "[api]", ...args.map((arg) => `[${arg}]`), ""].join("\n"),
+    );
 });
 
 test("api graphql sends POST and returns the result of the query", async (t) => {

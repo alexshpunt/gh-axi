@@ -93,7 +93,8 @@ export async function api(args: readonly string[]): Promise<Output> {
   const isGraphql = /^\/?graphql$/u.test(target);
   // `gh` can send a GET request with a body.
   const isGetWithInput = values.method?.toUpperCase() === "GET" && values.input !== undefined;
-  if ((isGraphql && values.paginate) || isGetWithInput) throw new PassThrough();
+  if ((isGraphql && values.paginate) || isGetWithInput || target.includes("{branch}"))
+    throw new PassThrough();
   const fields: Record<string, unknown> = {};
   for (const field of values["raw-field"] ?? []) setField(fields, field, false);
   for (const field of values.field ?? []) setField(fields, field, true);

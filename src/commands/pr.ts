@@ -24,20 +24,30 @@ export async function findPullRequest(
 ): Promise<number> {
   const number = issueNumber(target);
   if (number) return number;
-  const branch = target?.replace(/^[^:/]+:/u, "") ?? currentBranch();
+  const [, targetOwner, targetBranch] = /^(?:([^:/]+):)?(.+)$/u.exec(target ?? "") ?? [];
+  const branch = targetBranch ?? currentBranch();
+  // A fork can have a branch with the same name, such as `main`. Its PR must not be selected.
+  const headOwner =
+    targetOwner ?? (targetBranch ? undefined : pushRepository(branch)?.split("/")[0]) ?? owner;
   const data = await client.graphql<{
-    repository: { pullRequests: { nodes: { number: number; state: string }[] } };
+    repository: {
+      pullRequests: {
+        nodes: { number: number; state: string; headRepositoryOwner: { login: string } | null }[];
+      };
+    };
   }>(
     `query($owner: String!, $name: String!, $branch: String!) {
       repository(owner: $owner, name: $name) {
         pullRequests(headRefName: $branch, first: 20, orderBy: { field: CREATED_AT, direction: DESC }) {
-          nodes { number state }
+          nodes { number state headRepositoryOwner { login } }
         }
       }
     }`,
     { owner, name, branch },
   );
-  const { nodes } = data.repository.pullRequests;
+  const nodes = data.repository.pullRequests.nodes.filter(
+    (node) => node.headRepositoryOwner?.login.toLowerCase() === headOwner.toLowerCase(),
+  );
   const found = nodes.find((node) => node.state === "OPEN") ?? nodes[0];
   if (!found)
     throw usage(`${repository} has no PR for the branch ${branch}.`, [

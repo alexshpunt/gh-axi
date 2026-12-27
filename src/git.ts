@@ -26,6 +26,7 @@ export function currentCommit(): string {
 /** The repository that the current branch is pushed to. In a fork it is not the base repository. */
 export function pushRepository(branch: string): string | undefined {
   const remote = git("config", "--get", `branch.${branch}.remote`) ?? "origin";
-  const url = git("remote", "get-url", "--push", remote);
-  return url && url.includes("github.com") ? parseRepository(url) : undefined;
+  // `gh pr checkout` saves the URL of a fork in place of the name of a remote.
+  const url = git("remote", "get-url", "--push", remote) ?? remote;
+  return url.includes("github.com") ? parseRepository(url) : undefined;
 }

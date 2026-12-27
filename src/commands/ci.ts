@@ -18,8 +18,9 @@ const POLLS_WITHOUT_CI = 4;
 const EXIT = { passed: 0, failed: 1, pending: 3, none: 4 } as const;
 /** Without its own code, an error of gh-axi would look like failed CI. */
 const EXIT_ERROR = 5;
-/** A login is renewed during the wait. This can fail for a short time, or for good. */
-const MAX_LOGIN_FAILURES = 20;
+/** After a good answer these can fail for a short time, or for good: a renewed login, the query. */
+const MAYBE_TEMPORARY = new Set(["GH_AUTH_FAILED", "GH_GRAPHQL_ERROR"]);
+const MAX_FAILURES = 20;
 /** Failures of the network or of GitHub that end without an action of the agent. */
 const TEMPORARY = new Set([
   "GH_REQUEST_FAILED",
@@ -91,18 +92,17 @@ async function wait(args: readonly string[]): Promise<Result> {
 
   const deadline = Date.now() + minutes * 60_000;
   let last: CiResult | undefined;
-  let loginFailures = 0;
+  let failures = 0;
   for (let empty = 0; ; await delay(interval)) {
     try {
       last = await read();
-      loginFailures = 0;
+      failures = 0;
       if (last.state === "none") empty++;
       if (last.state === "passed" || last.state === "failed" || empty >= POLLS_WITHOUT_CI) break;
     } catch (error) {
       if (!(error instanceof GithubApiError)) throw error;
-      const isRenewal =
-        error.code === "GH_AUTH_FAILED" && last && ++loginFailures < MAX_LOGIN_FAILURES;
-      if (!isRenewal && !TEMPORARY.has(error.code)) throw error;
+      const canRecover = last && MAYBE_TEMPORARY.has(error.code) && ++failures < MAX_FAILURES;
+      if (!canRecover && !TEMPORARY.has(error.code)) throw error;
       if (Date.now() >= deadline && !last) throw error;
     }
     if (Date.now() >= deadline) break;

@@ -9,8 +9,8 @@ const OID = "1111111111111111111111111111111111111111";
 
 type State = "none" | "queued" | "running" | "passed" | "failed";
 
-/** The reply of GitHub about the checks of one commit. */
-function reply(state: State): GithubReply {
+/** The reply of GitHub about one commit. `runs` are manual runs, which are not in its checks. */
+function reply(state: State, runs: readonly [number, string][] = []): GithubReply {
   const finished = state === "passed" || state === "failed";
   const check = {
     name: "test",
@@ -32,8 +32,17 @@ function reply(state: State): GithubReply {
                 ...(state === "none"
                   ? []
                   : [
-                      { status: finished ? "COMPLETED" : "QUEUED", workflowRun: { databaseId: 9 } },
+                      {
+                        status: finished ? "COMPLETED" : "QUEUED",
+                        conclusion: check.conclusion,
+                        workflowRun: { databaseId: 9, workflow: { name: "CI" } },
+                      },
                     ]),
+                ...runs.map(([databaseId, conclusion]) => ({
+                  status: "COMPLETED",
+                  conclusion,
+                  workflowRun: { databaseId, workflow: { name: "Publish" } },
+                })),
               ],
             },
             statusCheckRollup: hasJobs
@@ -70,6 +79,19 @@ test("ci wait ends with 1 when CI failed, also after a failure of GitHub", async
   const result = await wait(box, "main");
   assert.equal(result.code, 1);
   assert.match(result.stdout, /gh-axi run view 9/u);
+});
+
+test("ci wait counts the newest manual run and a run that could not start", async (t) => {
+  const code = async (...args: Parameters<typeof reply>) =>
+    (await wait(await withChecks(t, reply(...args)), "main")).code;
+  assert.equal(await code("passed", [[10, "FAILURE"]]), 1);
+  assert.equal(await code("none", [[10, "STARTUP_FAILURE"]]), 1);
+  // The second try passed.
+  const tries: [number, string][] = [
+    [10, "FAILURE"],
+    [11, "SUCCESS"],
+  ];
+  assert.equal(await code("passed", tries), 0);
 });
 
 test("ci wait finds the commit of a PR", async (t) => {
