@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Pi extension: every shell that Pi starts gets `git` and `gh` of gh-axi.
+ * Pi extension: every shell that Pi starts gets `gh-axi`, and its `git` and `gh`.
  *
  * It changes only the environment of the Pi process, so the terminals of the user stay as they are.
  * The file is TypeScript because a reload of Pi does not read a changed JavaScript file again.
