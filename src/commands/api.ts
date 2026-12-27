@@ -114,7 +114,7 @@ export async function api(args: readonly string[]): Promise<Output> {
   }
 
   let route = await fillPlaceholders(target.replace(/^(?!https:|\/)/u, "/"), args);
-  const { client } = await selectedAccess(findRepository(args));
+  const { client } = await selectedAccess(findRepository(["api", ...args]));
   if (method === "GET" || input !== undefined) route = withQuery(route, fields);
   if (values.paginate) {
     if (method !== "GET") throw usage("--paginate works only with GET.");

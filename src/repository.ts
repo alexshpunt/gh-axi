@@ -1,6 +1,24 @@
 import { spawnSync } from "node:child_process";
 import { repositoryKey } from "./accounts/store.ts";
 
+/** Flags without a value. After any other flag, an argument is the value of that flag. */
+const SWITCHES = new Set([
+  "--comments",
+  "-c",
+  "--web",
+  "-w",
+  "--squash",
+  "-s",
+  "--merge",
+  "-m",
+  "--rebase",
+  "-r",
+  "--delete-branch",
+  "-d",
+  "--draft",
+  "--log-failed",
+]);
+
 /** The order in which `gh` prefers remotes when none is marked as the base repository. */
 const REMOTE_ORDER = ["upstream", "github", "origin"];
 /** Options of `git` before the command that take the next argument as their value. */
@@ -76,11 +94,16 @@ export function argumentRepository(args: readonly string[]): string | undefined 
     if (value) return parseRepository(value);
   }
   const command = args.find((arg) => !arg.startsWith("-"));
-  for (const arg of args) {
+  for (const [index, arg] of args.entries()) {
     if (command === "api") {
       const route = /^(?:https:\/\/api\.github\.com)?\/?repos\/([^/{}]+\/[^/?{}]+)/u.exec(arg)?.[1];
       if (route) return parseRepository(route);
-    } else if (/^https:\/\/github\.com\//u.test(arg)) return parseRepository(arg);
+      continue;
+    }
+    // A URL in a text, such as a body, does not select the repository.
+    const previous = args[index - 1];
+    if (previous?.startsWith("-") && !SWITCHES.has(previous)) continue;
+    if (/^https:\/\/github\.com\//u.test(arg)) return parseRepository(arg);
     else if (command === "repo" && !arg.startsWith("-")) {
       const repository = parseRepository(arg);
       if (repository) return repository;
