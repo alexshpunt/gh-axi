@@ -11,6 +11,8 @@ import { findExecutable, shimDirectory } from "./executable.ts";
 /** Set for the `gh` that the rerun gate starts, so the shim does not ask the gate again. */
 const GATE_PASSED = "GH_AXI_GATE_PASSED";
 const MAX_CREDENTIAL_REQUEST = 4096;
+/** On these hosts Git must not use the login of the user. */
+const GIT_HOSTS = ["github.com", "gist.github.com"];
 
 /** Run a program in place of this process: same streams, signals and exit code. */
 function forward(
@@ -58,19 +60,19 @@ function gitEnvironment(identity: GithubIdentity): NodeJS.ProcessEnv {
     GIT_COMMITTER_NAME: identity.name,
     GIT_COMMITTER_EMAIL: identity.email,
   };
+  const command = `!${shellQuote(process.execPath)} ${shellQuote(helper)}`;
   addGitConfig(env, [
-    // The empty value removes the helpers of the user.
-    ["credential.https://github.com.helper", ""],
-    [
-      "credential.https://github.com.helper",
-      `!${shellQuote(process.execPath)} ${shellQuote(helper)}`,
-    ],
-    ["credential.https://github.com.username", "x-access-token"],
-    // The helper selects the account by the repository in the path.
-    ["credential.https://github.com.useHttpPath", "true"],
-    ["http.https://github.com.extraHeader", ""],
-    ["url.https://github.com/.insteadOf", "git@github.com:"],
-    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    ...GIT_HOSTS.flatMap((host): [string, string][] => [
+      // The empty value removes the helpers of the user.
+      [`credential.https://${host}.helper`, ""],
+      [`credential.https://${host}.helper`, command],
+      [`credential.https://${host}.username`, "x-access-token"],
+      // The helper selects the account by the repository in the path.
+      [`credential.https://${host}.useHttpPath`, "true"],
+      [`http.https://${host}.extraHeader`, ""],
+      [`url.https://${host}/.insteadOf`, `git@${host}:`],
+      [`url.https://${host}/.insteadOf`, `ssh://git@${host}/`],
+    ]),
     ["user.name", identity.name],
     ["user.email", identity.email],
   ]);
@@ -109,7 +111,7 @@ export async function runGh(args: readonly string[]): Promise<number> {
     : forward(gh, args, env);
 }
 
-/** The credential protocol of Git. It gives a token only for github.com. */
+/** The credential protocol of Git. It gives a token only for the hosts of GitHub. */
 export async function runCredentialHelper(args: readonly string[]): Promise<number> {
   if (args[0] !== "get") return 0;
   let input = "";
@@ -124,7 +126,7 @@ export async function runCredentialHelper(args: readonly string[]): Promise<numb
       return [line.slice(0, separator), line.slice(separator + 1)] as const;
     }),
   );
-  if (fields.get("protocol") !== "https" || fields.get("host") !== "github.com") return 0;
+  if (fields.get("protocol") !== "https" || !GIT_HOSTS.includes(fields.get("host") ?? "")) return 0;
   try {
     const route = fields.get("path");
     const repository = route ? parseRepository(route.split("/").slice(0, 2).join("/")) : undefined;

@@ -1,6 +1,6 @@
 import type { AuthOptions, BrowserSecret, DeviceCode, GithubIdentity } from "./types.ts";
 import { createHash } from "node:crypto";
-import { githubRequestCoordinator, GithubNotSentError } from "../github/request-coordinator.ts";
+import { GithubNotSentError } from "../github/request-coordinator.ts";
 import {
   GithubRateLimitError,
   isGithubRateLimitResponse,
@@ -100,7 +100,7 @@ async function requestJson(
     ...(options.signal ? [options.signal] : []),
     AbortSignal.timeout(requestTimeout),
   ]);
-  const coordinator = options.coordinator ?? githubRequestCoordinator;
+  const { coordinator } = options;
   const owner = options.quotaOwner;
   if (!owner) fail("GH_AUTH_INVALID_INPUT");
   let response: Response;
@@ -236,7 +236,7 @@ export async function deviceLogin(
   onCode: (code: DeviceCode) => void | Promise<void>,
   options: AuthOptions & {
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
-  } = {},
+  },
 ): Promise<BrowserSecret> {
   check(options.signal);
   validClient(clientId);
@@ -314,7 +314,7 @@ function isDeviceCredential(value: unknown): value is BrowserSecret {
 export async function refreshUserToken(
   clientId: string,
   secret: BrowserSecret,
-  options: AuthOptions = {},
+  options: AuthOptions,
 ): Promise<BrowserSecret> {
   check(options.signal);
   validClient(clientId);
@@ -339,10 +339,7 @@ export async function refreshUserToken(
 }
 
 /** Verify the selected personal credential; never treat a profile label as proof of identity. */
-export async function verifyUser(
-  token: string,
-  options: AuthOptions = {},
-): Promise<GithubIdentity> {
+export async function verifyUser(token: string, options: AuthOptions): Promise<GithubIdentity> {
   check(options.signal);
   if (!credential(token)) fail("GH_AUTH_INVALID_INPUT");
   const { data, response } = await requestJson(
@@ -385,7 +382,7 @@ export async function verifyUser(
   )
     fail("GH_AUTH_UNVERIFIED");
   // A cold identity read can exhaust the last request before the upstream owner was known.
-  await (options.coordinator ?? githubRequestCoordinator).observe(
+  await options.coordinator.observe(
     `user:${data.login.toLowerCase()}`,
     "https://api.github.com/user",
     response,

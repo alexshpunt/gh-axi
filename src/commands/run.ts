@@ -91,6 +91,8 @@ async function readLog({ client, repository }: CommandContext, job: Job) {
     // GitHub deletes old logs. The result of the job is still useful.
     if (error instanceof GithubApiError && (error.status === 404 || error.status === 410))
       return { text: "GitHub has no log for this job.", file: "" };
+    if (error instanceof GithubApiError && error.code === "GH_RESPONSE_TOO_LARGE")
+      return { text: "The log is too large for gh-axi.", file: "" };
     throw error;
   }
 }

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { repositoryKey } from "./accounts/store.ts";
+import { usage } from "./errors.ts";
 
 /** Flags without a value. After any other flag, an argument is the value of that flag. */
 const SWITCHES = new Set([
@@ -18,6 +19,22 @@ const SWITCHES = new Set([
   "--draft",
   "--log",
   "--log-failed",
+  "--approve",
+  "-a",
+  "--request-changes",
+  "--comment",
+  "--admin",
+  "--auto",
+  "--disable-auto",
+  "--force",
+  "-f",
+  "--detach",
+  "--name-only",
+  "--patch",
+  "--required",
+  "--watch",
+  "--undo",
+  "--yes",
 ]);
 
 /** The order in which `gh` prefers remotes when none is marked as the base repository. */
@@ -45,6 +62,19 @@ export function parseRepository(value: string): string | undefined {
   if (match[3] && !/github\.com[:/]/iu.test(value)) return undefined;
   const name = `${match[1]}/${match[2].replace(/\.git$/u, "")}`;
   return repositoryKey(name) && name;
+}
+
+/** A wrong name must not select the repository of the current folder. */
+function requireRepository(value: string): string {
+  const repository = parseRepository(value);
+  if (repository) return repository;
+  throw usage(`"${value}" is not a repository on github.com.`, ["Use `-R <owner>/<repo>`"]);
+}
+
+/** The number of an issue or a PR from `12`, `#12` or its URL. A branch such as `fix-12` has none. */
+export function issueNumber(target: string | undefined): number | undefined {
+  const match = /^#?(\d+)$|\/(?:pull|issues)\/(\d+)/u.exec(target ?? "");
+  return match ? Number(match[1] ?? match[2]) : undefined;
 }
 
 /** The leading options of a `git` command line, which select the repository. */
@@ -92,7 +122,7 @@ export function argumentRepository(args: readonly string[]): string | undefined 
       arg === "-R" || arg === "--repo"
         ? args[index + 1]
         : (/^(?:--repo=|-R=?)(.+)$/u.exec(arg)?.[1] ?? undefined);
-    if (value) return parseRepository(value);
+    if (value) return requireRepository(value);
   }
   const command = args.find((arg) => !arg.startsWith("-"));
   for (const [index, arg] of args.entries()) {

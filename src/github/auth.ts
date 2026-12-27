@@ -2,22 +2,17 @@ import { createPrivateKey, createSign } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
-import {
-  type GithubRequestCoordinator,
-  githubRequestCoordinator,
-  GithubNotSentError,
-} from "./request-coordinator.ts";
+import { type GithubRequestCoordinator, GithubNotSentError } from "./request-coordinator.ts";
 import {
   GithubRateLimitError,
   isGithubRateLimitResponse,
   rateLimitInfoFromHeaders,
 } from "./rate-limit.ts";
-import { assertWindowsPrivateFile } from "./windows-private-path.ts";
 
 interface AppAuthOptions {
   fetcher?: typeof fetch;
   now?: () => number;
-  coordinator?: GithubRequestCoordinator;
+  coordinator: GithubRequestCoordinator;
 }
 
 /** Existing App settings. Keep the PEM file outside repositories. */
@@ -39,14 +34,6 @@ export interface InstallationToken {
   token: string;
   expiresAt: number;
 }
-
-/** Outcome of revoking one already-issued installation token, not the App installation. */
-export type InstallationTokenRevocation =
-  | "not-cached"
-  | "not-sent"
-  | "revoked"
-  | "refused"
-  | "unknown";
 
 /** Validate App settings without accepting embedded credentials or echoing values. */
 export function parseAppConfig(value: unknown): AppConfig {
@@ -116,12 +103,11 @@ export class GithubAppAuth {
   #token?: InstallationToken;
   #refresh?: Promise<InstallationToken>;
   #initializing?: Promise<void>;
-  #revoking = false;
   #lifetime = new AbortController();
 
-  constructor(config: AppConfig, options: AppAuthOptions = {}) {
+  constructor(config: AppConfig, options: AppAuthOptions) {
     this.#config = parseAppConfig(config);
-    this.#coordinator = options.coordinator ?? githubRequestCoordinator;
+    this.#coordinator = options.coordinator;
     this.#fetch = options.fetcher ?? fetch;
     this.#now = options.now ?? Date.now;
   }
@@ -140,7 +126,6 @@ export class GithubAppAuth {
 
   /** Verify the current App and bot. Concurrent initialization is shared. */
   async initialize(signal?: AbortSignal): Promise<void> {
-    if (this.#revoking) throw new Error("GH_AUTH_REVOKING");
     check(signal);
     if (this.#identity) return;
     if (!this.#initializing) {
@@ -155,7 +140,6 @@ export class GithubAppAuth {
 
   /** Refresh two minutes early. A cancelled waiter does not poison other requests. */
   async getToken(signal?: AbortSignal): Promise<InstallationToken> {
-    if (this.#revoking) throw new Error("GH_AUTH_REVOKING");
     check(signal);
     if (this.#token && this.#token.expiresAt > this.#now() + 120_000) return { ...this.#token };
     if (!this.#refresh) {
@@ -168,49 +152,6 @@ export class GithubAppAuth {
     return { ...(await waitFor(this.#refresh, signal)) };
   }
 
-  /** Revoke only this instance's cached token. Never mint or retry a token for logout. */
-  async revokeCachedToken(signal?: AbortSignal): Promise<InstallationTokenRevocation> {
-    if (this.#revoking || signal?.aborted) return "not-sent";
-    const token = this.#token?.token;
-    // Retire the old lifetime before the request so an in-flight refresh cannot restore it.
-    this.clear();
-    if (!token) return "not-cached";
-    this.#revoking = true;
-    const lifetime = this.#lifetime.signal;
-    const requestSignal = AbortSignal.any([
-      lifetime,
-      AbortSignal.timeout(15_000),
-      ...(signal ? [signal] : []),
-    ]);
-    try {
-      const response = await this.#coordinator.fetch(
-        this.quotaOwner,
-        "https://api.github.com/installation/token",
-        {
-          method: "DELETE",
-          redirect: "error",
-          signal: requestSignal,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-          },
-        },
-        { fetcher: this.#fetch },
-      );
-      void response.body?.cancel().catch(() => {});
-      if (response.status === 204) return "revoked";
-      if (response.status >= 400 && response.status < 500 && response.status !== 408)
-        return "refused";
-      return "unknown";
-    } catch (error) {
-      return error instanceof GithubNotSentError || error instanceof GithubRateLimitError
-        ? "not-sent"
-        : "unknown";
-    } finally {
-      this.#revoking = false;
-    }
-  }
   /** Drop all credentials and identity, and cancel requests owned by this instance. */
   clear(): void {
     this.#lifetime.abort();
@@ -333,7 +274,7 @@ export class GithubAppRegistration {
   readonly #fetch: typeof fetch;
   readonly #coordinator: GithubRequestCoordinator;
   readonly #now: () => number;
-  constructor(config: AppRegistrationConfig, options: AppAuthOptions = {}) {
+  constructor(config: AppRegistrationConfig, options: AppAuthOptions) {
     if (!isRegistrationConfig(config))
       throw new Error(
         "GitHub App registration needs a positive App ID and an absolute private key path.",
@@ -341,7 +282,7 @@ export class GithubAppRegistration {
     this.#config = { ...config };
     this.#fetch = options.fetcher ?? fetch;
     this.#now = options.now ?? Date.now;
-    this.#coordinator = options.coordinator ?? githubRequestCoordinator;
+    this.#coordinator = options.coordinator;
   }
   async listInstallations(
     page = 1,
@@ -404,11 +345,10 @@ async function signAppJwt(
       !stat.isFile() ||
       stat.nlink !== 1 ||
       stat.size > 65_536 ||
-      (process.platform !== "win32" &&
-        ((stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()))
+      (stat.mode & 0o077) !== 0 ||
+      stat.uid !== process.getuid?.()
     )
       throw new Error("unsafe key");
-    await assertWindowsPrivateFile(config.privateKeyPath, stat);
     bytes = Buffer.alloc(65_537);
     let size = 0;
     for (;;) {
@@ -433,9 +373,7 @@ async function signAppJwt(
   } catch {
     check(signal);
     throw new Error(
-      process.platform === "win32"
-        ? "GitHub App private key must be a valid private regular PEM file with restricted Windows permissions, not a link."
-        : "GitHub App private key must be a valid owner-only regular PEM file (chmod 600), not a symlink.",
+      "GitHub App private key must be a valid owner-only regular PEM file (chmod 600), not a symlink.",
     );
   } finally {
     bytes?.fill(0);

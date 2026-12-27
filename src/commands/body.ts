@@ -4,6 +4,7 @@ import { parseShared } from "../arguments.ts";
 import { commandContext } from "../context.ts";
 import { usage } from "../errors.ts";
 import { type Output, PassThrough } from "../output.ts";
+import { issueNumber } from "../repository.ts";
 
 export async function readBody(file: string): Promise<string> {
   return file === "-" ? streamText(process.stdin) : readFile(file, "utf8");
@@ -16,7 +17,7 @@ export async function editBody(kind: "issue" | "pr", args: readonly string[]): P
     replace: { type: "string" },
     with: { type: "string" },
   });
-  const number = /(\d+)$/u.exec(positionals[0] ?? "")?.[1];
+  const number = issueNumber(positionals[0]);
   const { replace: old, with: next } = values;
   if (!number || !old || next === undefined)
     throw usage("Give the number, the old text and the new text.", [

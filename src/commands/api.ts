@@ -91,6 +91,7 @@ export async function api(args: readonly string[]): Promise<Output> {
       "Run `gh-axi api graphql -f query='{ viewer { login } }'`",
     ]);
   const isGraphql = /^\/?graphql$/u.test(target);
+  if (isGraphql && values.paginate) throw new PassThrough();
   const fields: Record<string, unknown> = {};
   for (const field of values["raw-field"] ?? []) setField(fields, field, false);
   for (const field of values.field ?? []) setField(fields, field, true);
@@ -101,15 +102,15 @@ export async function api(args: readonly string[]): Promise<Output> {
   ).toUpperCase();
 
   if (isGraphql) {
-    if (values.paginate) throw new PassThrough();
     const { client } = await selectedAccess(findRepository(args));
-    const { query, ...variables } = (input ?? fields) as Record<string, unknown>;
+    const { query, operationName, ...variables } = (input ?? fields) as Record<string, unknown>;
     if (typeof query !== "string")
       throw usage("Give the GraphQL query.", [
         "Run `gh-axi api graphql -f query='{ viewer { login } }'`",
       ]);
     const given = input === undefined ? variables : ((variables.variables ?? {}) as object);
-    const data = await client.graphql(query, { ...given });
+    const operation = typeof operationName === "string" ? operationName : undefined;
+    const data = await client.graphql(query, { ...given }, operation);
     return show(JSON.stringify({ data }), values.full);
   }
 

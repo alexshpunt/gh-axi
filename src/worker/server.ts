@@ -1,5 +1,6 @@
 import { chmod, rm } from "node:fs/promises";
 import { createServer } from "node:net";
+import { requestCoordinator } from "../accounts/access.ts";
 import { GithubAppAuth, parseAppConfig } from "../github/auth.ts";
 import { githubFetch } from "../github/api-fetch.ts";
 
@@ -14,7 +15,10 @@ const MAX_REQUEST_LENGTH = 1024;
 
 const [socketPath, config] = process.argv.slice(2);
 if (!socketPath || !config) throw new Error("Usage: server <socket> <app settings>");
-const auth = new GithubAppAuth(parseAppConfig(JSON.parse(config)), { fetcher: githubFetch() });
+const auth = new GithubAppAuth(parseAppConfig(JSON.parse(config)), {
+  fetcher: githubFetch(),
+  coordinator: requestCoordinator(),
+});
 
 function stop(): void {
   auth.clear();

@@ -92,13 +92,18 @@ test("ci wait waits for one run", async (t) => {
   assert.equal((await wait(box, "--run", "9")).code, 1);
 });
 
+test("ci wait does not take seven digits for a PR", async (t) => {
+  const box = await withChecks(t, "passed");
+  assert.equal((await wait(box, "1234567")).code, 0);
+});
+
 test("ci wait ends with 4 when the commit has no CI", async (t) => {
   assert.equal((await wait(await withChecks(t, "none"))).code, 4);
 });
 
 test("ci wait does not hide a lost login or a missing commit", async (t) => {
   const box = await withChecks(t, { status: 401, body: { message: "Bad credentials" } });
-  assert.equal((await wait(box, "main")).code, 1);
+  assert.equal((await wait(box, "main")).code, 5);
   const missing = await withChecks(t, { body: { data: { repository: { object: null } } } });
   assert.equal((await wait(missing, "none")).code, 2);
 });

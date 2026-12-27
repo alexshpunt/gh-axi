@@ -2,10 +2,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseOwn, positiveInteger } from "../arguments.ts";
 import { checksOutput, checkState, failedRunHelp, readChecks } from "../checks.ts";
 import { type CommandContext, commandContext } from "../context.ts";
-import { usage } from "../errors.ts";
+import { errorOutput, usage, UsageError } from "../errors.ts";
 import { currentCommit } from "../git.ts";
 import { GithubApiError } from "../github/client.ts";
 import { type Output, Result } from "../output.ts";
+import { issueNumber } from "../repository.ts";
 import { listen } from "./listen.ts";
 import type { WorkflowRun } from "./run.ts";
 
@@ -15,6 +16,10 @@ const DEFAULT_INTERVAL_SECONDS = 15;
 /** GitHub starts the workflows some seconds after a push. */
 const POLLS_WITHOUT_CI = 4;
 const EXIT = { passed: 0, failed: 1, pending: 3, none: 4 } as const;
+/** Without its own code, an error of gh-axi would look like failed CI. */
+const EXIT_ERROR = 5;
+/** A login is renewed during the wait. This can fail for a short time, or for good. */
+const MAX_LOGIN_FAILURES = 20;
 /** Failures of the network or of GitHub that end without an action of the agent. */
 const TEMPORARY = new Set([
   "GH_REQUEST_FAILED",
@@ -59,12 +64,13 @@ async function readCommit(context: CommandContext, commit: string): Promise<CiRe
 
 /** Find the commit once, so a later push does not change what the command waits for. */
 async function findCommit(context: CommandContext, target: string | undefined): Promise<string> {
-  const pull = /^#?(\d{1,7})$|\/pull\/(\d+)/u.exec(target ?? "");
+  // Seven or more digits are a commit: no repository has so many PRs.
+  const pull = /^\d{7,}$/u.test(target ?? "") ? undefined : issueNumber(target);
   if (!pull) return (await readChecks(context, target ?? currentCommit())).commit;
   const { client, repository } = context;
   const { data } = await client.rest<{ head: { sha: string } }>(
     "GET",
-    `/repos/${repository}/pulls/${pull[1] ?? pull[2]}`,
+    `/repos/${repository}/pulls/${pull}`,
   );
   return data.head.sha;
 }
@@ -85,13 +91,18 @@ async function wait(args: readonly string[]): Promise<Result> {
 
   const deadline = Date.now() + minutes * 60_000;
   let last: CiResult | undefined;
+  let loginFailures = 0;
   for (let empty = 0; ; await delay(interval)) {
     try {
       last = await read();
+      loginFailures = 0;
       if (last.state === "none") empty++;
       if (last.state === "passed" || last.state === "failed" || empty >= POLLS_WITHOUT_CI) break;
     } catch (error) {
-      if (!(error instanceof GithubApiError) || !TEMPORARY.has(error.code)) throw error;
+      if (!(error instanceof GithubApiError)) throw error;
+      const isRenewal =
+        error.code === "GH_AUTH_FAILED" && last && ++loginFailures < MAX_LOGIN_FAILURES;
+      if (!isRenewal && !TEMPORARY.has(error.code)) throw error;
       if (Date.now() >= deadline && !last) throw error;
     }
     if (Date.now() >= deadline) break;
@@ -108,9 +119,14 @@ async function wait(args: readonly string[]): Promise<Result> {
   );
 }
 
+function waitError(error: unknown): Result {
+  if (error instanceof UsageError) throw error;
+  return new Result({ ...errorOutput(error) }, EXIT_ERROR);
+}
+
 export async function ci(args: readonly string[]): Promise<Output | Result> {
   const [command, ...rest] = args;
-  if (command === "wait") return wait(rest);
+  if (command === "wait") return wait(rest).catch(waitError);
   if (command === "listen") return listen(rest);
   throw usage(command ? `Unknown command: ci ${command}` : "Give a command: wait or listen.", [
     "Run `gh-axi ci wait [PR|commit|branch]`",

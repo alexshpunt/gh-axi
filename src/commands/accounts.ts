@@ -5,10 +5,11 @@ import { Accounts } from "../accounts/access.ts";
 import { deviceLogin, verifyUser } from "../accounts/oauth.ts";
 import { isAccountId, repositoryKey } from "../accounts/store.ts";
 import type { Account, GithubIdentity } from "../accounts/types.ts";
-import { parseOwn } from "../arguments.ts";
+import { parseOwn, positiveInteger } from "../arguments.ts";
 import { usage } from "../errors.ts";
 import { githubFetch } from "../github/api-fetch.ts";
 import { GithubAppAuth, GithubAppRegistration } from "../github/auth.ts";
+import type { GithubRequestCoordinator } from "../github/request-coordinator.ts";
 import type { Output } from "../output.ts";
 import { shimsAreActive } from "../shims/executable.ts";
 
@@ -61,16 +62,14 @@ function requireId(id: string | undefined): string {
 async function addApp(
   id: string,
   values: { "app-id"?: string; key?: string; "installation-id"?: string },
+  options: { coordinator: GithubRequestCoordinator; fetcher: typeof fetch },
 ): Promise<Account> {
   const appId = Number(values["app-id"]);
   if (!values.key || !appId) throw usage("An App account needs --app-id and --key.");
   const privateKeyPath = path.resolve(values.key);
-  let installationId = Number(values["installation-id"]);
+  let installationId = positiveInteger(values["installation-id"], 0, "--installation-id");
   if (!installationId) {
-    const registration = new GithubAppRegistration(
-      { appId, privateKeyPath },
-      { fetcher: githubFetch() },
-    );
+    const registration = new GithubAppRegistration({ appId, privateKeyPath }, options);
     const { installations } = await registration.listInstallations();
     const [only] = installations;
     if (!only || installations.length > 1)
@@ -80,10 +79,7 @@ async function addApp(
       );
     installationId = only.id;
   }
-  const auth = new GithubAppAuth(
-    { appId, installationId, privateKeyPath },
-    { fetcher: githubFetch() },
-  );
+  const auth = new GithubAppAuth({ appId, installationId, privateKeyPath }, options);
   try {
     await auth.initialize();
     const { login, name, email } = auth.identity;
@@ -112,7 +108,7 @@ async function add(accounts: Accounts, args: readonly string[]): Promise<Output>
   const options = { coordinator: accounts.coordinator, fetcher: githubFetch() };
   let identity: GithubIdentity;
   if (kind === "app") {
-    const account = await addApp(id, values);
+    const account = await addApp(id, values, options);
     await accounts.store.save(account);
     ({ identity } = account);
   } else if (kind === "browser") {

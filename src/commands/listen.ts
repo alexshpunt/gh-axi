@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseOwn } from "../arguments.ts";
 import { usage } from "../errors.ts";
 import type { Output } from "../output.ts";
@@ -64,7 +65,7 @@ function parseEvent(line: string, channels: readonly string[]): CiEvent | undefi
  * So an event that arrives between two calls is in the output of the next call.
  */
 export async function listen(args: readonly string[]): Promise<Output> {
-  const { values } = parseOwn(args, { follow: { type: "boolean" } });
+  parseOwn(args, {});
   const channels = channelsOf(process.cwd());
   if (channels.length === 0)
     throw usage(
@@ -72,13 +73,18 @@ export async function listen(args: readonly string[]): Promise<Output> {
       ["Run `gh-axi ci wait` for one commit, PR or run"],
     );
   const printed = new Set<string>();
-  while (!(await receive(channels, printed, values.follow ?? false)))
-    await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
+  let isReported = false;
+  while (!(await receive(channels, printed))) {
+    if (!isReported)
+      process.stderr.write("gh-axi: no connection to the GitHub broker service. Trying again.\n");
+    isReported = true;
+    await delay(RECONNECT_MS);
+  }
   return { help: ["Run `gh-axi ci listen` again in the background for the next events"] };
 }
 
 /** Use one connection. Returns true if events were printed and the command can end. */
-function receive(channels: string[], printed: Set<string>, follow: boolean): Promise<boolean> {
+function receive(channels: readonly string[], printed: Set<string>): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = createConnection(socketPath());
     let buffer = "";
@@ -99,7 +105,7 @@ function receive(channels: string[], printed: Set<string>, follow: boolean): Pro
         if (!event) continue;
         const acknowledge = () => {
           if (!socket.destroyed) socket.write(`${JSON.stringify({ type: "ack", id: event.id })}\n`);
-          if (follow || done) return;
+          if (done) return;
           done = true;
           setTimeout(() => socket.end(), COLLECT_MS);
         };

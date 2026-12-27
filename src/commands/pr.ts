@@ -5,6 +5,7 @@ import { usage } from "../errors.ts";
 import { GithubApiError } from "../github/client.ts";
 import { currentBranch, pushRepository } from "../git.ts";
 import { age, cutText, type Output, PassThrough, type TextBlock } from "../output.ts";
+import { issueNumber } from "../repository.ts";
 import { editBody, readBody } from "./body.ts";
 
 const BODY_LIMIT = 4000;
@@ -21,8 +22,8 @@ export async function findPullRequest(
   { client, owner, name, repository }: CommandContext,
   target: string | undefined,
 ): Promise<number> {
-  const number = /^#?(\d+)$|\/pull\/(\d+)/u.exec(target ?? "");
-  if (number) return Number(number[1] ?? number[2]);
+  const number = issueNumber(target);
+  if (number) return number;
   const branch = target?.replace(/^[^:/]+:/u, "") ?? currentBranch();
   const data = await client.graphql<{
     repository: { pullRequests: { nodes: { number: number; state: string }[] } };

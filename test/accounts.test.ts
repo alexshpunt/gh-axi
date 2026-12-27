@@ -155,6 +155,7 @@ test("a failed login never uses another account", async (t) => {
     const result = await box.run(args);
     assert.equal(result.code, 1);
     assert.ok(!result.stdout.includes("token="));
+    assert.match(result.stdout, /GitHub authorization API 401/u);
   }
   const url = "protocol=https\nhost=github.com\npath=octo/app.git\n\n";
   const git = await box.shell("git credential fill", { input: url });

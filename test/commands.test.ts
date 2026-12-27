@@ -212,6 +212,21 @@ test("pr merge merges exactly the commit that it saw and deletes the branch", as
   assert.equal(box.github.requests.at(-1)?.method, "PUT");
 });
 
+test("a wrong repository or number changes nothing", async (t) => {
+  const box = await withPull(t);
+  const edit = ["--replace", "a", "--with", "b"];
+  for (const args of [
+    ["pr", "merge", "5", "--squash", "-R", "app"],
+    ["release", "delete", "v1", "-R", "example.com/octo/app"],
+    ["pr", "edit", "fix-5", ...edit],
+    ["issue", "edit", "https://github.com/octo/app", ...edit],
+  ]) {
+    const result = await box.run(args);
+    assert.equal(result.code, 2, result.stdout);
+  }
+  assert.equal(box.github.requests.length, 0);
+});
+
 test("edit replaces one part of a body", async (t) => {
   const box = await withPull(t);
   // The web editor of GitHub saves CRLF line ends.
@@ -315,6 +330,18 @@ test("run lists the runs, and run view shows the log of a failed job", async (t)
   await assertApproved("run-view-job", await box.run(["run", "view", "--job", "92"]));
 });
 
+test("run view shows the end of a log of some MiB", async (t) => {
+  const box = await withPull(t);
+  const job = { id: 95, run_id: 9, name: "test", status: "completed", conclusion: "success" };
+  box.github.on("GET", "/repos/octo/app/actions/jobs/95", { body: job });
+  box.github.on("GET", "/repos/octo/app/actions/jobs/95/logs", {
+    body: `${"0123456789\n".repeat(300_000)}The end`,
+  });
+  const { stdout } = await box.run(["run", "view", "--job", "95"]);
+  assert.match(stdout, /^ {2}The end$/mu);
+  assert.ok(stdout.length < 6000);
+});
+
 test("the next commands name the repository that the command line named", async (t) => {
   const { stdout } = await (await withPull(t)).run(["pr", "view", "5", "-R", "octo/app"]);
   assert.match(stdout, /^ {2}Run `gh-axi run view 9 -R octo\/app`$/mu);
@@ -364,6 +391,8 @@ test("api graphql sends POST and returns the result of the query", async (t) => 
       body: { query, variables: { n: 3 } },
     },
   ]);
+  await box.run(["api", "graphql", "-f", `query=${query}`, "-f", "operationName=Me"]);
+  assert.deepEqual(box.github.requests.at(-1)?.body, { query, variables: {}, operationName: "Me" });
   box.github.on("POST", "/graphql", {
     body: { errors: [{ message: "Field 'x' doesn't exist on type 'Query'" }] },
   });

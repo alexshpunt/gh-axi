@@ -38,14 +38,17 @@ export function quotaOwner(account: Account): string {
     : `user:${account.identity.login.toLowerCase()}`;
 }
 
+/** All processes share the known rate limits of an account. */
+export function requestCoordinator(directory = configDirectory()): GithubRequestCoordinator {
+  return new GithubRequestCoordinator(path.join(directory, "rate-limits"));
+}
+
 export class Accounts {
   readonly store: AccountStore;
   readonly coordinator: GithubRequestCoordinator;
   constructor(directory = configDirectory()) {
     this.store = new AccountStore(directory);
-    this.coordinator = new GithubRequestCoordinator({
-      directory: path.join(directory, "rate-limits"),
-    });
+    this.coordinator = requestCoordinator(directory);
   }
 
   /** The access for a repository, or undefined if the user selected no account for it. */

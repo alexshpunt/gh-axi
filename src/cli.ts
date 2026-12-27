@@ -26,7 +26,7 @@ commands:
   run [list]                    CI runs; --branch, --commit, --limit
   run view <id>                 one run, and the log of each failed step
   run view --job <id>           one job and its log
-  ci wait [PR|commit|branch]    wait for the end of CI: exit code 0 passed, 1 failed, 3 no end, 4 no CI
+  ci wait [PR|commit|branch]    wait for the end of CI: exit code 0 passed, 1 failed, 3 no end, 4 no CI, 5 error
   ci wait --run <id>
   ci listen                     CI events of the projects of a manager
   api <path> [-X] [-f] [-F] [--input] [--paginate] [--full]
@@ -76,6 +76,9 @@ export async function main(args: readonly string[]): Promise<void> {
   const [name, ...rest] = args;
   try {
     if (name === "--help" || name === "-h" || name === "help") return print(HELP.trimEnd());
+    // `gh` has no help for these commands.
+    if ((name === "ci" || name === "status") && rest.includes("--help"))
+      return print(HELP.trimEnd());
     const command = name === undefined ? home : COMMANDS[name];
     if (!command) {
       process.exitCode = await runGh(args);

@@ -1,11 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
-import { assertWindowsPrivatePath } from "./windows-private-path.ts";
 import {
   GithubRateLimitError,
   isGithubRateLimitResponse,
@@ -19,14 +17,11 @@ interface State {
   nextMutationAt: number;
   limits: Partial<Record<string, GithubRateLimitInfo>>;
 }
-export interface GithubCoordinatorOptions {
-  /** null is an isolated, memory-only coordinator for embedded users and tests. */
-  directory?: string | null;
-  now?: () => number;
-  mutationIntervalMs?: number;
-  maxQueue?: number;
-  waitTimeoutMs?: number;
-}
+/** GitHub asks for one second between requests that change something. */
+const MUTATION_INTERVAL_MS = 1000;
+const MAX_QUEUE = 64;
+const WAIT_TIMEOUT_MS = 15_000;
+
 /** Admission failures prove that this operation has not reached the HTTP boundary. */
 export class GithubNotSentError extends Error {
   readonly effect = "not-applied";
@@ -86,45 +81,16 @@ function isMissing(error: unknown): boolean {
   return !!error && typeof error === "object" && "code" in error && error.code === "ENOENT";
 }
 
-/** Serial admission per upstream owner/host, shared with other processes when backed by a directory.
+/** Serial admission per upstream owner/host, shared with other processes through a directory.
  * Only safe deadlines/counters and a mutation start timestamp are persisted; never credentials or URLs.
  * HTTP is never retried. The lease covers the send and response headers, not subsequent caller work.
  */
 export class GithubRequestCoordinator {
-  readonly #directory: string | null;
-  readonly #now: () => number;
-  readonly #interval: number;
-  readonly #maxQueue: number;
-  readonly #wait: number;
-  readonly #states = new Map<string, State>();
+  readonly #directory: string;
   readonly #busy = new Set<string>();
   readonly #queued = new Map<string, number>();
-  constructor(options: GithubCoordinatorOptions = {}) {
-    const config = process.env.PI_GITHUB_CONFIG_DIR;
-    if (
-      options.directory === undefined &&
-      config !== undefined &&
-      (!config.trim() || !path.isAbsolute(config))
-    )
-      unsafe();
-    this.#directory =
-      options.directory === null
-        ? null
-        : path.resolve(
-            options.directory ??
-              path.join(
-                config ?? path.join(homedir(), ".config", "pi-agent-github"),
-                "rate-limits",
-              ),
-          );
-    this.#now = options.now ?? Date.now;
-    this.#interval = options.mutationIntervalMs ?? 1000;
-    this.#maxQueue = options.maxQueue ?? 64;
-    this.#wait = options.waitTimeoutMs ?? 15_000;
-    if (
-      ![this.#interval, this.#maxQueue, this.#wait].every((n) => Number.isSafeInteger(n) && n >= 0)
-    )
-      unsafe();
+  constructor(directory: string) {
+    this.#directory = directory;
   }
   #key(owner: string, url: string): string {
     if (!owner || owner.length > 256 || /[\x00-\x1f\x7f]/u.test(owner)) unsafe();
@@ -133,7 +99,7 @@ export class GithubRequestCoordinator {
     return createHash("sha256").update(quotaHost).update("\0").update(owner).digest("hex");
   }
   #blocked(state: State, resource: string): void {
-    const now = this.#now();
+    const now = Date.now();
     const global = state.limits["*"];
     const specific = state.limits[`b:${resource}`];
     const blocked = (global?.resetAt ?? 0) >= (specific?.resetAt ?? 0) ? global : specific;
@@ -158,7 +124,7 @@ export class GithubRequestCoordinator {
     const key = this.#key(owner, url);
     const signal = init.signal ?? undefined;
     const queued = this.#queued.get(key) ?? 0;
-    if (queued >= this.#maxQueue) throw new GithubNotSentError("GH_RATE_QUEUE_FULL");
+    if (queued >= MAX_QUEUE) throw new GithubNotSentError("GH_RATE_QUEUE_FULL");
     this.#queued.set(key, queued + 1);
     let release: (() => Promise<void>) | undefined;
     let sent = false;
@@ -170,7 +136,7 @@ export class GithubRequestCoordinator {
         this.#blocked(await this.#read(key), bucket(url));
         release = await this.#lease(key);
         if (!release) {
-          if (Date.now() - start >= this.#wait) throw new GithubNotSentError("GH_TIMEOUT");
+          if (Date.now() - start >= WAIT_TIMEOUT_MS) throw new GithubNotSentError("GH_TIMEOUT");
           await this.#pause(20, signal);
         }
       }
@@ -179,11 +145,11 @@ export class GithubRequestCoordinator {
       const readOnly =
         options.readOnly ?? ["GET", "HEAD", "OPTIONS"].includes(init.method ?? "GET");
       if (!readOnly) {
-        const wait = Math.max(0, state.nextMutationAt - this.#now());
-        if (wait > this.#wait) throw new GithubNotSentError("GH_TIMEOUT");
+        const wait = Math.max(0, state.nextMutationAt - Date.now());
+        if (wait > WAIT_TIMEOUT_MS) throw new GithubNotSentError("GH_TIMEOUT");
         await this.#pause(wait, signal);
         abort(signal);
-        state.nextMutationAt = this.#now() + this.#interval;
+        state.nextMutationAt = Date.now() + MUTATION_INTERVAL_MS;
         await this.#write(key, state);
       }
       abort(signal);
@@ -206,7 +172,7 @@ export class GithubRequestCoordinator {
   async observe(owner: string, url: string, response: Response, data?: unknown): Promise<void> {
     if (
       !isGithubRateLimitResponse(response.status, response.headers, data) &&
-      rateLimitInfoFromHeaders(response.headers, this.#now()).requestsRemaining !== 0
+      rateLimitInfoFromHeaders(response.headers).requestsRemaining !== 0
     )
       return;
     const key = this.#key(owner, url);
@@ -214,7 +180,8 @@ export class GithubRequestCoordinator {
     const start = Date.now();
     let release: (() => Promise<void>) | undefined;
     while (!(release = await this.#lease(key))) {
-      if (Date.now() - start >= this.#wait) throw new GithubNotSentError("GH_RATE_STATE_UNSAFE");
+      if (Date.now() - start >= WAIT_TIMEOUT_MS)
+        throw new GithubNotSentError("GH_RATE_STATE_UNSAFE");
       await delay(20);
     }
     try {
@@ -225,7 +192,7 @@ export class GithubRequestCoordinator {
     }
   }
   #record(state: State, url: string, response: Response, data?: unknown): boolean {
-    const now = this.#now();
+    const now = Date.now();
     const limited = isGithubRateLimitResponse(response.status, response.headers, data);
     const info = rateLimitInfoFromHeaders(response.headers, now, limited);
     if (!limited && info.requestsRemaining !== 0) return false;
@@ -240,7 +207,7 @@ export class GithubRequestCoordinator {
         retryAfterMs: Math.min(86_400_000, Math.ceil(resetAt - now)),
       };
     for (const [key, value] of Object.entries(state.limits))
-      if ((value?.resetAt ?? 0) <= this.#now()) delete state.limits[key];
+      if ((value?.resetAt ?? 0) <= now) delete state.limits[key];
     if (Object.keys(state.limits).length > 32) unsafe();
     return true;
   }
@@ -255,13 +222,11 @@ export class GithubRequestCoordinator {
       }
   }
   async #prepare(): Promise<void> {
-    if (!this.#directory) return;
     try {
       await mkdir(this.#directory, { recursive: true, mode: 0o700 });
       const stat = await lstat(this.#directory);
       if (!stat.isDirectory() || stat.isSymbolicLink()) unsafe();
-      if (process.platform === "win32") await assertWindowsPrivatePath(this.#directory);
-      else if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())) unsafe();
+      if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())) unsafe();
     } catch {
       unsafe();
     }
@@ -269,10 +234,6 @@ export class GithubRequestCoordinator {
   async #lease(key: string): Promise<(() => Promise<void>) | undefined> {
     if (this.#busy.has(key)) return;
     this.#busy.add(key);
-    if (!this.#directory)
-      return async () => {
-        this.#busy.delete(key);
-      };
     try {
       let compromised = false;
       const release = await lockfile.lock(path.join(this.#directory, key), {
@@ -299,19 +260,13 @@ export class GithubRequestCoordinator {
     }
   }
   async #read(key: string): Promise<State> {
-    if (!this.#directory) return structuredClone(this.#states.get(key) ?? empty());
     let file;
     try {
       const filename = path.join(this.#directory, `${key}.json`);
-      if (process.platform === "win32") await assertWindowsPrivatePath(filename);
       file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = await file.stat();
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32_768) unsafe();
-      if (process.platform === "win32") {
-        const named = await lstat(filename);
-        if (named.isSymbolicLink() || named.dev !== stat.dev || named.ino !== stat.ino) unsafe();
-        await assertWindowsPrivatePath(filename);
-      } else if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())) unsafe();
+      if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())) unsafe();
       const data: unknown = JSON.parse(await file.readFile("utf8"));
       if (
         !isRecord(data) ||
@@ -340,10 +295,6 @@ export class GithubRequestCoordinator {
     }
   }
   async #write(key: string, state: State): Promise<void> {
-    if (!this.#directory) {
-      this.#states.set(key, structuredClone(state));
-      return;
-    }
     const file = path.join(this.#directory, `${key}.${randomUUID()}.tmp`);
     try {
       const handle = await open(
@@ -352,7 +303,6 @@ export class GithubRequestCoordinator {
         0o600,
       );
       try {
-        if (process.platform === "win32") await assertWindowsPrivatePath(file);
         await handle.writeFile(JSON.stringify(state));
         await handle.sync();
       } finally {
@@ -368,6 +318,3 @@ export class GithubRequestCoordinator {
     }
   }
 }
-
-/** Default production state is shared even when callers construct independent clients. */
-export const githubRequestCoordinator = new GithubRequestCoordinator();

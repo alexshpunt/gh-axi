@@ -51,6 +51,7 @@ test("git gets the login of the account that is selected for the repository", as
   // The folder is a checkout of octo/app, but the push goes to another repository.
   assert.equal(await fill("https://github.com/octo/lib.git"), "token-of-other");
   assert.equal(await fill("https://example.com/octo/app.git"), undefined);
+  assert.equal(await fill("https://gist.github.com/0123abcd.git"), "token-of-work");
 
   const lib = await box.checkout("lib", "git@github.com:octo/lib.git");
   await box.shell("git commit -q --allow-empty -m Agent", { cwd: lib });

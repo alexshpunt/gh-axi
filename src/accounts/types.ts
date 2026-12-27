@@ -47,7 +47,7 @@ export interface DeviceCode {
   readonly expiresAt: number;
 }
 export interface AuthOptions {
-  readonly coordinator?: GithubRequestCoordinator;
+  readonly coordinator: GithubRequestCoordinator;
   /** Upstream quota owner hint, never proof of account identity. */
   readonly quotaOwner?: string;
   readonly fetcher?: typeof fetch;
