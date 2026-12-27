@@ -1,0 +1,25 @@
+exit code: 0
+number: 5
+title: Add the export
+state: open
+url: "https://github.com/octo/app/pull/5"
+author: ann
+branch: export -> main
+commit: "1111111111111111111111111111111111111111"
+changes: +120 -8 in 4 files
+conflicts: no
+review: changes_requested
+ci: failed
+checks: "2 passed, 1 failed, 0 pending, 1 skipped"
+failed[1]{name,run}:
+  CI / test,9
+discussion: "1 comments, 1 reviews, 1 open threads"
+body:
+  Adds the export.
+
+  - CSV
+  - JSON
+help[3]:
+  Run `gh-axi run view 9`
+  Run `gh-axi pr view 5 --comments`
+  Run `gh-axi pr diff 5`

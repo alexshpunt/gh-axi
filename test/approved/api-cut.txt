@@ -1,0 +1,5 @@
+exit code: 0
+<first 20,000 characters>
+stderr:
+gh-axi: the output is cut after 20000 of 90791 characters. Full output: <full output>.txt
+Use --jq to select fields, or --full.
