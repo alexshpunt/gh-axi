@@ -40,8 +40,15 @@ async function home(): Promise<Record<string, unknown>> {
   return { bin: "gh-axi", description: DESCRIPTION, ...((await status([])) as object), help };
 }
 
+/** TOON, with one line for each command in `help`, so an agent can copy it. */
+function render(output: object): string {
+  const { help, ...fields } = output as { help?: readonly string[] };
+  const lines = help?.length ? [`help[${help.length}]:`, ...help.map((line) => `  ${line}`)] : [];
+  return [...(Object.keys(fields).length > 0 ? [encode(fields)] : []), ...lines].join("\n");
+}
+
 function print(output: unknown): void {
-  process.stdout.write(`${typeof output === "string" ? output : encode(output)}\n`);
+  process.stdout.write(`${typeof output === "string" ? output : render(output as object)}\n`);
 }
 
 export async function main(args: readonly string[]): Promise<void> {

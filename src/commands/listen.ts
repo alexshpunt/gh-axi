@@ -74,7 +74,7 @@ export async function listen(args: readonly string[]): Promise<Output> {
   const printed = new Set<string>();
   while (!(await receive(channels, printed, values.follow ?? false)))
     await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
-  return `help[1]:\n  Run \`gh-axi ci listen\` again in the background for the next events`;
+  return { help: ["Run `gh-axi ci listen` again in the background for the next events"] };
 }
 
 /** Use one connection. Returns true if events were printed and the command can end. */
