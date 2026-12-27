@@ -26,7 +26,7 @@ commands:
   run [list]                    CI runs; --branch, --commit, --limit
   run view <id>                 one run, and the log of each failed step
   run view --job <id>           one job and its log
-  ci wait [PR|commit|branch]    wait for the end of CI: exit code 0 passed, 1 failed, 3 no end, 4 no CI, 5 error
+  ci wait [PR|commit|branch]    wait for the end of CI: exit code 0 passed, 1 failed or cancelled, 3 no end, 4 no CI, 5 error
   ci wait --run <id>
   ci listen                     CI events of the projects of a manager
   api <path> [-X] [-f] [-F] [--input] [--paginate] [--full]

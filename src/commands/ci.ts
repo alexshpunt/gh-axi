@@ -1,6 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { parseOwn, positiveInteger } from "../arguments.ts";
-import { checksOutput, checkState, failedRunHelp, readChecks } from "../checks.ts";
+import {
+  CANCELLED,
+  checksOutput,
+  checkState,
+  failedRunHelp,
+  isCancelled,
+  readChecks,
+} from "../checks.ts";
 import { type CommandContext, commandContext } from "../context.ts";
 import { errorOutput, usage, UsageError } from "../errors.ts";
 import { currentCommit } from "../git.ts";
@@ -45,6 +52,7 @@ async function readRun({ client, repository }: CommandContext, id: string): Prom
     state: state === "skipped" ? "passed" : state,
     output: {
       ci: state,
+      ...(isCancelled(run.conclusion) ? CANCELLED : {}),
       run: run.id,
       workflow: run.name ?? "",
       commit: run.head_sha,

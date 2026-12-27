@@ -111,7 +111,16 @@ test("ci wait waits for one run", async (t) => {
     const [status, conclusion] = states.shift() ?? [];
     return { body: { id: 9, name: "CI", status, conclusion, head_sha: OID, html_url: "x" } };
   });
-  assert.equal((await wait(box, "--run", "9")).code, 1);
+  const result = await wait(box, "--run", "9");
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /^cancelled:/mu);
+});
+
+test("ci wait tells cancelled CI from failed CI", async (t) => {
+  const output = async (state: State) =>
+    (await wait(await withChecks(t, reply(state, [[10, "CANCELLED"]])), "main")).stdout;
+  assert.match(await output("passed"), /^cancelled:/mu);
+  assert.doesNotMatch(await output("failed"), /^cancelled:/mu);
 });
 
 test("ci wait does not take seven digits for a PR", async (t) => {
