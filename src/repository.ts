@@ -16,6 +16,7 @@ const SWITCHES = new Set([
   "--delete-branch",
   "-d",
   "--draft",
+  "--log",
   "--log-failed",
 ]);
 

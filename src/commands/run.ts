@@ -3,10 +3,13 @@ import { checkState } from "../checks.ts";
 import { type CommandContext, commandContext } from "../context.ts";
 import { usage } from "../errors.ts";
 import { GithubApiError } from "../github/client.ts";
-import { age, cutText, type Output, PassThrough } from "../output.ts";
+import { failedStepLog, logKey, plainLog } from "../log.ts";
+import { age, type Output, PassThrough, saveFull } from "../output.ts";
 
 const LOG_LIMIT = 4000;
+/** Different logs in one output. */
 const MAX_LOGS = 3;
+const MAX_DOWNLOADS = 10;
 
 export interface WorkflowRun {
   readonly id: number;
@@ -25,7 +28,12 @@ interface Job {
   readonly name: string;
   readonly status: string;
   readonly conclusion: string | null;
-  readonly steps?: readonly { readonly name: string; readonly conclusion: string | null }[];
+  readonly run_id: number;
+  readonly steps?: readonly {
+    readonly name: string;
+    readonly conclusion: string | null;
+    readonly started_at?: string | null;
+  }[];
 }
 
 async function list(args: readonly string[]): Promise<Output> {
@@ -63,39 +71,77 @@ async function list(args: readonly string[]): Promise<Output> {
   };
 }
 
-/** The part of a log that ends at its last error, without times and colors. */
-function relevantLog(log: string): string {
-  const lines = log
-    // oxlint-disable-next-line no-control-regex -- remove the colors of the log
-    .replaceAll(/\x1b\[[0-9;]*[A-Za-z]/gu, "")
-    .split(/\r?\n/u)
-    .map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /u, ""));
-  const lastError = lines.findLastIndex((line) => line.startsWith("##[error]"));
-  return (lastError < 0 ? lines : lines.slice(0, lastError + 1)).join("\n").trim();
-}
+const jobState = (job: Job) => checkState(job.status, job.conclusion);
+const failedStep = (job: Job) =>
+  job.steps?.find((step) => checkState(null, step.conclusion) === "failed");
 
-async function failedLog({ client, repository }: CommandContext, job: Job) {
+/** The useful part of the log of a job, and the path of the complete log. */
+async function readLog({ client, repository }: CommandContext, job: Job) {
   try {
     const { bytes } = await client.request(
       "GET",
       `/repos/${repository}/actions/jobs/${job.id}/logs`,
     );
-    const { text, full } = await cutText(
-      relevantLog(new TextDecoder().decode(bytes)),
-      LOG_LIMIT,
-      "end",
-    );
-    return { job: job.name, log: text, ...(full ? { full_log: full } : {}) };
+    const log = new TextDecoder().decode(bytes);
+    const complete = plainLog(log);
+    const text =
+      jobState(job) === "failed" ? failedStepLog(log, failedStep(job)?.started_at) : complete;
+    return { text: cutLog(text), file: await saveFull(complete) };
   } catch (error) {
     // GitHub deletes old logs. The result of the job is still useful.
     if (error instanceof GithubApiError && (error.status === 404 || error.status === 410))
-      return { job: job.name, log: "GitHub has no log for this job." };
+      return { text: "GitHub has no log for this job.", file: "" };
     throw error;
   }
 }
 
+/** The end of a log, from a complete line. */
+function cutLog(text: string): string {
+  if (text.length <= LOG_LIMIT) return text;
+  const end = text.slice(-LOG_LIMIT);
+  return `[start of the log is cut]\n${end.slice(end.indexOf("\n") + 1)}`;
+}
+
+async function viewJob(context: CommandContext, id: string): Promise<Output> {
+  const { data: job } = await context.client.rest<Job>(
+    "GET",
+    `/repos/${context.repository}/actions/jobs/${id}`,
+  );
+  const state = jobState(job);
+  const log = state === "pending" ? undefined : await readLog(context, job);
+  return {
+    job: job.id,
+    name: job.name,
+    state,
+    ...(state === "failed" ? { failed_step: failedStep(job)?.name ?? "" } : {}),
+    run: job.run_id,
+    ...(log?.file ? { full_log: log.file } : {}),
+    texts: log ? [{ title: "log", text: log.text }] : [],
+    help:
+      state === "pending" ? [`Run \`gh-axi ci wait --run ${job.run_id}\` in the background`] : [],
+  };
+}
+
+/** One text for the jobs that failed in the same step with the same log. */
+function groupLogs(logs: readonly { job: Job; text: string }[]) {
+  const groups = new Map<string, { job: Job; text: string; others: string[] }>();
+  for (const { job, text } of logs) {
+    const key = `${failedStep(job)?.name}\n${logKey(text)}`;
+    const group = groups.get(key);
+    if (group) group.others.push(job.name);
+    else groups.set(key, { job, text, others: [] });
+  }
+  return [...groups.values()];
+}
+
 async function view(args: readonly string[]): Promise<Output> {
-  const { positionals } = parseShared(args, { "log-failed": { type: "boolean" } });
+  const { values, positionals } = parseShared(args, {
+    "log-failed": { type: "boolean" },
+    log: { type: "boolean" },
+    job: { type: "string", short: "j" },
+  });
+  if (values.job) return viewJob(await commandContext(args), values.job);
+  if (values.log) throw new PassThrough();
   const id = /(?:^|\/runs\/)(\d+)/u.exec(positionals[0] ?? "")?.[1];
   if (!id) throw usage("Give the ID of a run.", ["Run `gh-axi run`"]);
   const context = await commandContext(args);
@@ -109,7 +155,17 @@ async function view(args: readonly string[]): Promise<Output> {
     jobs.push(...page.data.jobs);
     ({ next } = page);
   }
-  const failed = jobs.filter((job) => checkState(job.status, job.conclusion) === "failed");
+  const inState = (state: string) => jobs.filter((job) => jobState(job) === state);
+  const failed = inState("failed");
+  const pending = inState("pending");
+  const logs = await Promise.all(
+    failed.slice(0, MAX_DOWNLOADS).map(async (job) => ({ job, ...(await readLog(context, job)) })),
+  );
+  const groups = groupLogs(logs);
+  const notShown = [
+    ...groups.slice(MAX_LOGS).map((group) => group.job),
+    ...failed.slice(MAX_DOWNLOADS),
+  ];
   const state = checkState(run.status, run.conclusion);
   return {
     run: run.id,
@@ -119,20 +175,27 @@ async function view(args: readonly string[]): Promise<Output> {
     branch: run.head_branch ?? "",
     commit: run.head_sha,
     url: run.html_url,
-    jobs: jobs.map((job) => ({
-      id: job.id,
-      name: job.name,
-      state: checkState(job.status, job.conclusion),
-      failed_step:
-        job.steps?.find((step) => checkState(null, step.conclusion) === "failed")?.name ?? "",
-    })),
+    jobs: `${inState("passed").length} passed, ${failed.length} failed, ${pending.length} pending, ${inState("skipped").length} skipped`,
     ...(failed.length > 0
-      ? { logs: await Promise.all(failed.slice(0, MAX_LOGS).map((job) => failedLog(context, job))) }
+      ? {
+          failed: failed.map((job, index) => ({
+            id: job.id,
+            name: job.name,
+            step: failedStep(job)?.name ?? "",
+            full_log: logs[index]?.file ?? "",
+          })),
+        }
       : {}),
+    ...(pending.length > 0
+      ? { pending: pending.map((job) => ({ id: job.id, name: job.name })) }
+      : {}),
+    texts: groups.slice(0, MAX_LOGS).map(({ job, text, others }) => ({
+      title: `log of ${job.name}${others.length > 0 ? ` (the same in ${others.join(", ")})` : ""}`,
+      text,
+    })),
     help: [
       ...(state === "pending" ? [`Run \`gh-axi ci wait --run ${id}\` in the background`] : []),
-      ...failed.slice(MAX_LOGS).map((job) => `Run \`gh-axi run view --log --job ${job.id}\``),
-      "Run `gh-axi run`",
+      ...notShown.map((job) => `Run \`gh-axi run view --job ${job.id}\``),
     ],
   };
 }

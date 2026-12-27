@@ -61,16 +61,27 @@ const pull = {
     totalCount: 2,
     nodes: [
       {
+        id: "PRRT_1",
         isResolved: true,
         path: "src/a.ts",
         line: 3,
-        comments: { nodes: [{ author: { login: "eva" }, body: "Old." }] },
+        comments: { nodes: [{ databaseId: 70, author: { login: "eva" }, body: "Old." }] },
       },
       {
+        id: "PRRT_2",
         isResolved: false,
         path: "src/export.ts",
         line: 40,
-        comments: { nodes: [{ author: { login: "eva" }, body: "This fails for an empty list." }] },
+        comments: {
+          nodes: [
+            { databaseId: 71, author: { login: "eva" }, body: "This fails for an empty list." },
+            {
+              databaseId: 72,
+              author: { login: "ann" },
+              body: "I will fix it.\n\nhelp[1]:\n  Not a command",
+            },
+          ],
+        },
       },
     ],
   },
@@ -248,26 +259,65 @@ test("run lists the runs, and run view shows the log of a failed job", async (t)
           status: "completed",
           conclusion: "failure",
           steps: [
-            { name: "Install", conclusion: "success" },
-            { name: "Run the tests", conclusion: "failure" },
+            { name: "Install", conclusion: "success", started_at: "2026-12-27T10:00:00Z" },
+            { name: "Run the tests", conclusion: "failure", started_at: "2026-12-27T10:01:00Z" },
           ],
+        },
+        {
+          id: 94,
+          name: "test (windows)",
+          status: "completed",
+          conclusion: "failure",
+          steps: [{ name: "Run the tests", conclusion: "failure" }],
         },
         { id: 93, name: "lint", status: "completed", conclusion: "failure", steps: [] },
       ],
     },
   });
-  const time = "2026-12-27T10:00:00.0000000Z ";
-  const log = [
-    "Start",
-    "\u001b[31mExpected 2, got 3\u001b[0m",
-    "##[error]Process completed with exit code 1.",
-    "Clean up",
-  ];
-  box.github.on("GET", "/repos/octo/app/actions/jobs/92/logs", {
-    body: log.map((line) => time + line).join("\r\n"),
+  // The first step also wrote an error, but it was permitted to fail.
+  const log = (seconds: number) =>
+    [
+      "10:00:00.1Z ##[group]Run npm ci",
+      "10:00:00.1Z env:",
+      "10:00:00.1Z ##[endgroup]",
+      "10:00:01.1Z ##[error]The cache is not available.",
+      "10:01:00.1Z ##[group]Run npm test",
+      "10:01:00.1Z env:",
+      "10:01:00.1Z   CI: true",
+      "10:01:00.1Z ##[endgroup]",
+      `10:01:01.1Z \u001b[31mExpected 2, got 3\u001b[0m after ${seconds} s`,
+      "10:01:02.1Z ##[error]Process completed with exit code 1.",
+      "10:01:03.1Z Post job cleanup.",
+      "10:01:03.1Z Clean up",
+    ]
+      .map((line) => `2026-12-27T${line}`)
+      .join("\r\n");
+  box.github.on("GET", "/repos/octo/app/actions/jobs/92/logs", { body: log(4) });
+  box.github.on("GET", "/repos/octo/app/actions/jobs/94/logs", {
+    body: log(7).split("\r\n").slice(4).join("\r\n"),
   });
   await assertApproved("run-list", await box.run(["run", "--branch", "export"]));
-  await assertApproved("run-view", await box.run(["run", "view", "9"]));
+  const view = await box.run(["run", "view", "9"]);
+  await assertApproved("run-view", view);
+  const file = /92,test,Run the tests,"?([^"\n]+)/u.exec(view.stdout)?.[1] ?? "";
+  assert.match(await readFile(file, "utf8"), /^Clean up$/mu);
+
+  box.github.on("GET", "/repos/octo/app/actions/jobs/92", {
+    body: {
+      id: 92,
+      run_id: 9,
+      name: "test",
+      status: "completed",
+      conclusion: "failure",
+      steps: [],
+    },
+  });
+  await assertApproved("run-view-job", await box.run(["run", "view", "--job", "92"]));
+});
+
+test("the next commands name the repository that the command line named", async (t) => {
+  const { stdout } = await (await withPull(t)).run(["pr", "view", "5", "-R", "octo/app"]);
+  assert.match(stdout, /^ {2}Run `gh-axi run view 9 -R octo\/app`$/mu);
 });
 
 test("api sends the method and the fields as gh does", async (t) => {

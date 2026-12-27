@@ -3,8 +3,22 @@ import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-/** What a command prints: an object as TOON, or plain text. */
-export type Output = string | Record<string, unknown>;
+/** A text with its own line breaks, such as a comment or a log. */
+export interface TextBlock {
+  readonly title: string;
+  readonly text: string;
+}
+
+/**
+ * What a command prints: plain text, or an object as TOON. The field `texts` is printed after the
+ * other fields, and the field `help` at the end.
+ */
+export type Output =
+  | string
+  | (Record<string, unknown> & {
+      readonly texts?: readonly TextBlock[];
+      readonly help?: readonly string[];
+    });
 
 /** Thrown by an own command that cannot do what the arguments ask, so `gh` must do it. */
 export class PassThrough extends Error {}
@@ -39,15 +53,10 @@ export interface CutText {
   readonly full?: string;
 }
 
-/** Keep the start of a long text, or its end, and save the complete text in a file. */
-export async function cutText(
-  text: string,
-  limit: number,
-  keep: "start" | "end" = "start",
-): Promise<CutText> {
+/** Keep the start of a long text and save the complete text in a file. */
+export async function cutText(text: string, limit: number): Promise<CutText> {
   if (text.length <= limit) return { text };
-  const full = await saveFull(text);
-  return { text: keep === "start" ? text.slice(0, limit) : text.slice(-limit), full };
+  return { text: text.slice(0, limit), full: await saveFull(text) };
 }
 
 /** Age of a time in the largest fitting unit, such as `3h`. */

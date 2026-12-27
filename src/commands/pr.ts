@@ -4,7 +4,7 @@ import { type CommandContext, commandContext } from "../context.ts";
 import { usage } from "../errors.ts";
 import { GithubApiError } from "../github/client.ts";
 import { currentBranch, pushRepository } from "../git.ts";
-import { age, cutText, type Output, PassThrough } from "../output.ts";
+import { age, cutText, type Output, PassThrough, type TextBlock } from "../output.ts";
 import { editBody, readBody } from "./body.ts";
 
 const BODY_LIMIT = 4000;
@@ -110,6 +110,8 @@ interface Remark {
   author: { login: string } | null;
   body: string;
 }
+/** Older comments are available through the API. */
+const SHOWN_COMMENTS = 20;
 interface ViewedPullRequest {
   number: number;
   title: string;
@@ -131,41 +133,55 @@ interface ViewedPullRequest {
   reviewThreads: {
     totalCount: number;
     nodes: {
+      id: string;
       isResolved: boolean;
       path: string;
       line: number | null;
-      comments: { nodes: Remark[] };
+      comments: { nodes: (Remark & { databaseId: number })[] };
     }[];
   };
 }
 
-async function remark(entry: Remark): Promise<{ author: string; text: string; full?: string }> {
+async function remark(title: string, entry: Remark): Promise<TextBlock> {
   const { text, full } = await cutText(entry.body, COMMENT_LIMIT);
-  return { author: entry.author?.login ?? "ghost", text, ...(full ? { full } : {}) };
+  const by = `${title} ${entry.author?.login ?? "ghost"}`;
+  return { title: full ? `${by} (cut, complete text in ${full})` : by, text };
 }
 
+const threadPlace = ({ path, line }: { path: string; line: number | null }) =>
+  line ? `${path}:${line}` : path;
+
 /** Comments, reviews with text, and open review threads. */
-async function discussion(pull: ViewedPullRequest): Promise<Record<string, unknown>> {
-  const threads = pull.reviewThreads.nodes.filter((thread) => !thread.isResolved);
-  return {
-    comments: await Promise.all(
-      pull.comments.nodes.map(async (entry) => ({
-        age: age(entry.createdAt),
-        ...(await remark(entry)),
-      })),
+function discussion(pull: ViewedPullRequest): Promise<TextBlock[]> {
+  return Promise.all([
+    ...pull.comments.nodes.map((entry) => remark(`comment ${age(entry.createdAt)} ago by`, entry)),
+    ...pull.reviews.nodes
+      .filter((review) => review.body)
+      .map((review) => remark(`review (${review.state.toLowerCase()}) by`, review)),
+    ...openThreads(pull).flatMap((thread) =>
+      thread.comments.nodes.map((entry) => remark(`${threadPlace(thread)} by`, entry)),
     ),
-    reviews: await Promise.all(
-      pull.reviews.nodes
-        .filter((review) => review.body || review.state !== "COMMENTED")
-        .map(async (review) => ({ state: review.state.toLowerCase(), ...(await remark(review)) })),
-    ),
-    open_threads: await Promise.all(
-      threads.map(async (thread) => ({
-        file: thread.line ? `${thread.path}:${thread.line}` : thread.path,
-        comments: await Promise.all(thread.comments.nodes.map(remark)),
-      })),
-    ),
-  };
+  ]);
+}
+
+function openThreads(pull: ViewedPullRequest) {
+  return pull.reviewThreads.nodes.filter((thread) => !thread.isResolved);
+}
+
+function discussionHelp(pull: ViewedPullRequest, repository: string): string[] {
+  return [
+    ...(pull.comments.totalCount > pull.comments.nodes.length
+      ? [
+          `Run \`gh-axi api repos/${repository}/issues/${pull.number}/comments --paginate\` for all comments`,
+        ]
+      : []),
+    ...(openThreads(pull).length > 0
+      ? [
+          `Run \`gh-axi api repos/${repository}/pulls/${pull.number}/comments/<reply_to>/replies -f body='<text>'\` to answer in a thread`,
+          `Run \`gh-axi api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<thread>"}) { thread { isResolved } } }'\` to resolve a thread`,
+        ]
+      : []),
+  ];
 }
 
 async function view(args: readonly string[]): Promise<Output> {
@@ -180,11 +196,14 @@ async function view(args: readonly string[]): Promise<Output> {
           number title state isDraft url body headRefName baseRefName headRefOid mergeable
           reviewDecision additions deletions changedFiles
           author { login }
-          comments(last: 50) { totalCount nodes { author { login } createdAt body } }
+          comments(last: ${SHOWN_COMMENTS}) { totalCount nodes { author { login } createdAt body } }
           reviews(last: 50) { totalCount nodes { author { login } state body } }
           reviewThreads(last: 100) {
             totalCount
-            nodes { isResolved path line comments(first: 30) { nodes { author { login } body } } }
+            nodes {
+              id isResolved path line
+              comments(first: 30) { nodes { databaseId author { login } body } }
+            }
           }
         }
       }
@@ -193,7 +212,7 @@ async function view(args: readonly string[]): Promise<Output> {
   );
   const pull = data.repository.pullRequest;
   const checks = await readChecks(context, pull.headRefOid);
-  const openThreads = pull.reviewThreads.nodes.filter((thread) => !thread.isResolved).length;
+  const threads = openThreads(pull);
   const body = await cutText(pull.body, BODY_LIMIT);
   const isOpen = pull.state === "OPEN";
   return {
@@ -210,14 +229,30 @@ async function view(args: readonly string[]): Promise<Output> {
       : {}),
     review: pull.reviewDecision?.toLowerCase() ?? "none",
     ...checksOutput(checks),
-    discussion: `${pull.comments.totalCount} comments, ${pull.reviews.totalCount} reviews, ${openThreads} open threads`,
-    body: body.text,
+    discussion: `${pull.comments.totalCount} comments, ${pull.reviews.totalCount} reviews, ${threads.length} open threads`,
     ...(body.full ? { full_body: body.full } : {}),
-    ...(values.comments ? await discussion(pull) : {}),
+    ...(values.comments && threads.length > 0
+      ? {
+          open_threads: threads.map((thread) => ({
+            file: threadPlace(thread),
+            reply_to: thread.comments.nodes[0]?.databaseId ?? "",
+            thread: thread.id,
+          })),
+        }
+      : {}),
+    texts: [
+      ...(body.text ? [{ title: "body", text: body.text }] : []),
+      ...(values.comments ? await discussion(pull) : []),
+    ],
     help: [
       ...failedRunHelp(checks),
       ...(checks.state === "pending" ? [`Run \`gh-axi ci wait ${number}\` in the background`] : []),
-      ...(values.comments ? [] : [`Run \`gh-axi pr view ${number} --comments\``]),
+      ...(values.comments
+        ? discussionHelp(pull, repository)
+        : pull.comments.totalCount + pull.reviews.totalCount + threads.length > 0
+          ? [`Run \`gh-axi pr view ${number} --comments\``]
+          : []),
+      `Run \`gh-axi pr diff ${number}\``,
       ...(isOpen && checks.state !== "failed"
         ? [`Run \`gh-axi pr merge ${number} --squash -R ${repository}\``]
         : []),
