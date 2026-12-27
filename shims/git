@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+import { runGit, runShim } from "../dist/shims/run.js";
+await runShim("git", runGit);

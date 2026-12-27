@@ -1,0 +1,11 @@
+# Bash reads this file in the shells of an agent (BASH_ENV). It puts git and gh of gh-axi first on
+# PATH, also after a login profile changed PATH.
+if [ -n "${GH_AXI_ORIGINAL_BASH_ENV:-}" ] && [ -r "$GH_AXI_ORIGINAL_BASH_ENV" ]; then
+  . "$GH_AXI_ORIGINAL_BASH_ENV"
+fi
+_gh_axi_shims="${BASH_SOURCE[0]%/*}"
+case "$PATH" in
+  "$_gh_axi_shims":*) ;;
+  *) export PATH="$_gh_axi_shims:$PATH" ;;
+esac
+unset _gh_axi_shims

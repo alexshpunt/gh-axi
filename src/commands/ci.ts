@@ -1,0 +1,119 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { parseOwn, positiveInteger } from "../arguments.ts";
+import { checksOutput, checkState, failedRunHelp, readChecks } from "../checks.ts";
+import { type CommandContext, commandContext } from "../context.ts";
+import { usage } from "../errors.ts";
+import { currentCommit } from "../git.ts";
+import { GithubApiError } from "../github/client.ts";
+import { type Output, Result } from "../output.ts";
+import { listen } from "./listen.ts";
+import type { WorkflowRun } from "./run.ts";
+
+/** GitHub stops a job after six hours. */
+const DEFAULT_TIMEOUT_MINUTES = 360;
+const DEFAULT_INTERVAL_SECONDS = 15;
+/** GitHub starts the workflows some seconds after a push. */
+const POLLS_WITHOUT_CI = 4;
+const EXIT = { passed: 0, failed: 1, pending: 3, none: 4 } as const;
+/** Failures of the network or of GitHub that end without an action of the agent. */
+const TEMPORARY = new Set([
+  "GH_REQUEST_FAILED",
+  "GH_TIMEOUT",
+  "GH_SERVER_ERROR",
+  "GH_RATE_LIMITED",
+]);
+
+interface CiResult {
+  readonly state: keyof typeof EXIT;
+  readonly output: Record<string, unknown>;
+  readonly help: readonly string[];
+}
+
+async function readRun({ client, repository }: CommandContext, id: string): Promise<CiResult> {
+  const { data: run } = await client.rest<WorkflowRun>(
+    "GET",
+    `/repos/${repository}/actions/runs/${id}`,
+  );
+  const state = checkState(run.status, run.conclusion);
+  return {
+    state: state === "skipped" ? "passed" : state,
+    output: {
+      ci: state,
+      run: run.id,
+      workflow: run.name ?? "",
+      commit: run.head_sha,
+      url: run.html_url,
+    },
+    help: state === "failed" ? [`Run \`gh-axi run view ${id} -R ${repository}\``] : [],
+  };
+}
+
+async function readCommit(context: CommandContext, commit: string): Promise<CiResult> {
+  const checks = await readChecks(context, commit);
+  return {
+    state: checks.state,
+    output: { ...checksOutput(checks), commit: checks.commit },
+    help: failedRunHelp(checks),
+  };
+}
+
+/** Find the commit once, so a later push does not change what the command waits for. */
+async function findCommit(context: CommandContext, target: string | undefined): Promise<string> {
+  const pull = /^#?(\d{1,7})$|\/pull\/(\d+)/u.exec(target ?? "");
+  if (!pull) return (await readChecks(context, target ?? currentCommit())).commit;
+  const { client, repository } = context;
+  const { data } = await client.rest<{ head: { sha: string } }>(
+    "GET",
+    `/repos/${repository}/pulls/${pull[1] ?? pull[2]}`,
+  );
+  return data.head.sha;
+}
+
+async function wait(args: readonly string[]): Promise<Result> {
+  const { values, positionals } = parseOwn(
+    args,
+    { run: { type: "string" }, timeout: { type: "string" }, interval: { type: "string" } },
+    ["Run `gh-axi ci wait [PR|commit|branch]`", "Run `gh-axi ci wait --run <id>`"],
+  );
+  if (positionals.length > 1 || (values.run && positionals.length > 0))
+    throw usage("Give one PR, commit, branch or run.");
+  const minutes = positiveInteger(values.timeout, DEFAULT_TIMEOUT_MINUTES, "--timeout");
+  const interval = positiveInteger(values.interval, DEFAULT_INTERVAL_SECONDS, "--interval") * 1000;
+  const context = await commandContext(args);
+  const commit = values.run ? undefined : await findCommit(context, positionals[0]);
+  const read = () => (commit ? readCommit(context, commit) : readRun(context, values.run ?? ""));
+
+  const deadline = Date.now() + minutes * 60_000;
+  let last: CiResult | undefined;
+  for (let empty = 0; ; await delay(interval)) {
+    try {
+      last = await read();
+      if (last.state === "none") empty++;
+      if (last.state === "passed" || last.state === "failed" || empty >= POLLS_WITHOUT_CI) break;
+    } catch (error) {
+      if (!(error instanceof GithubApiError) || !TEMPORARY.has(error.code)) throw error;
+      if (Date.now() >= deadline && !last) throw error;
+    }
+    if (Date.now() >= deadline) break;
+  }
+  const { state, output, help } = last ?? { state: "pending", output: { ci: "pending" }, help: [] };
+  return new Result(
+    {
+      repository: context.repository,
+      ...output,
+      ...(state === "pending" ? { timeout: `CI did not end in ${minutes} minutes` } : {}),
+      ...(help.length > 0 ? { help } : {}),
+    },
+    EXIT[state],
+  );
+}
+
+export async function ci(args: readonly string[]): Promise<Output | Result> {
+  const [command, ...rest] = args;
+  if (command === "wait") return wait(rest);
+  if (command === "listen") return listen(rest);
+  throw usage(command ? `Unknown command: ci ${command}` : "Give a command: wait or listen.", [
+    "Run `gh-axi ci wait [PR|commit|branch]`",
+    "Run `gh-axi ci listen`",
+  ]);
+}

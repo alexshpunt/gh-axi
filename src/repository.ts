@@ -1,0 +1,90 @@
+import { spawnSync } from "node:child_process";
+import { repositoryKey } from "./accounts/store.ts";
+
+/** The order in which `gh` prefers remotes when none is marked as the base repository. */
+const REMOTE_ORDER = ["upstream", "github", "origin"];
+/** Options of `git` before the command that take the next argument as their value. */
+const GIT_VALUE_OPTIONS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--exec-path",
+  "--super-prefix",
+  "--config-env",
+]);
+
+/** `owner/repo` of a GitHub URL or a `[github.com/]owner/repo` name, or undefined. */
+export function parseRepository(value: string): string | undefined {
+  const match =
+    /^(?:(?:https?|ssh|git):\/\/(?:[^@/]*@)?(?:www\.)?github\.com(?::\d+)?\/|(?:[^@/:]+@)?github\.com[:/])?([^/]+)\/([^/?#]+)(\/.*)?(?:[?#].*)?$/iu.exec(
+      value,
+    );
+  if (!match?.[1] || !match[2]) return undefined;
+  // Only a URL can have more path segments, such as /pull/12.
+  if (match[3] && !/github\.com[:/]/iu.test(value)) return undefined;
+  const name = `${match[1]}/${match[2].replace(/\.git$/u, "")}`;
+  return repositoryKey(name) && name;
+}
+
+/** The leading options of a `git` command line, which select the repository. */
+export function gitGlobalOptions(args: readonly string[]): string[] {
+  let index = 0;
+  while (args[index]?.startsWith("-")) index += GIT_VALUE_OPTIONS.has(args[index] ?? "") ? 2 : 1;
+  return args.slice(0, index);
+}
+
+/** The GitHub repository of a checkout: the base repository that `gh` would select. */
+export function checkoutRepository(
+  git: string,
+  globalOptions: readonly string[] = [],
+  cwd = process.cwd(),
+): string | undefined {
+  const result = spawnSync(
+    git,
+    [...globalOptions, "config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"],
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const remotes = new Map<string, { repository?: string; base?: string }>();
+  for (const line of (result.stdout ?? "").split("\n")) {
+    const match = /^remote\.(.+)\.(url|gh-resolved) (.+)$/u.exec(line);
+    const [, name, key, value] = match ?? [];
+    if (!name || !value) continue;
+    const remote = remotes.get(name) ?? {};
+    if (key === "url")
+      remote.repository ??= value.includes("github.com") ? parseRepository(value) : undefined;
+    else remote.base = value;
+    remotes.set(name, remote);
+  }
+  const onGithub = [...remotes].filter(([, remote]) => remote.repository);
+  for (const [, remote] of onGithub) {
+    if (remote.base === "base") return remote.repository;
+    if (remote.base) return parseRepository(remote.base);
+  }
+  const preferred = REMOTE_ORDER.map((name) => remotes.get(name)?.repository).find(Boolean);
+  return preferred ?? onGithub[0]?.[1].repository;
+}
+
+/** The repository that a `gh` command line names itself, or undefined if it uses the checkout. */
+export function argumentRepository(args: readonly string[]): string | undefined {
+  for (const [index, arg] of args.entries()) {
+    const value =
+      arg === "-R" || arg === "--repo"
+        ? args[index + 1]
+        : (/^(?:--repo=|-R=?)(.+)$/u.exec(arg)?.[1] ?? undefined);
+    if (value) return parseRepository(value);
+  }
+  const command = args.find((arg) => !arg.startsWith("-"));
+  for (const arg of args) {
+    if (command === "api") {
+      const route = /^(?:https:\/\/api\.github\.com)?\/?repos\/([^/{}]+\/[^/?{}]+)/u.exec(arg)?.[1];
+      if (route) return parseRepository(route);
+    } else if (/^https:\/\/github\.com\//u.test(arg)) return parseRepository(arg);
+    else if (command === "repo" && !arg.startsWith("-")) {
+      const repository = parseRepository(arg);
+      if (repository) return repository;
+    }
+  }
+  return process.env.GH_REPO ? parseRepository(process.env.GH_REPO) : undefined;
+}

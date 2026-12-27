@@ -1,0 +1,152 @@
+import { spawn } from "node:child_process";
+import { constants } from "node:os";
+import path from "node:path";
+import type { GithubIdentity } from "../accounts/types.ts";
+import { findRepository, selectedAccess } from "../context.ts";
+import { errorText } from "../errors.ts";
+import { checkoutRepository, gitGlobalOptions, parseRepository } from "../repository.ts";
+import { readSettings } from "../settings.ts";
+import { findExecutable, shimDirectory } from "./executable.ts";
+
+/** Set for the `gh` that the rerun gate starts, so the shim does not ask the gate again. */
+const GATE_PASSED = "GH_AXI_GATE_PASSED";
+const MAX_CREDENTIAL_REQUEST = 4096;
+
+/** Run a program in place of this process: same streams, signals and exit code. */
+function forward(
+  command: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env, stdio: "inherit" });
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+      process.on(signal, () => child.kill(signal));
+    child.on("error", reject);
+    child.on("exit", (code, signal) =>
+      resolve(code ?? 128 + (signal ? constants.signals[signal] : 0)),
+    );
+  });
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** Add settings to the environment of Git, after those that the caller already set there. */
+function addGitConfig(env: NodeJS.ProcessEnv, entries: readonly (readonly [string, string])[]) {
+  let count = Number(env.GIT_CONFIG_COUNT ?? 0);
+  if (!Number.isSafeInteger(count) || count < 0)
+    throw new Error("GIT_CONFIG_COUNT is not a valid number.");
+  for (const [key, value] of entries) {
+    env[`GIT_CONFIG_KEY_${count}`] = key;
+    env[`GIT_CONFIG_VALUE_${count}`] = value;
+    count++;
+  }
+  env.GIT_CONFIG_COUNT = String(count);
+}
+
+function gitEnvironment(identity: GithubIdentity): NodeJS.ProcessEnv {
+  const helper = path.join(shimDirectory, "git-credential-gh-axi");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GH_TOKEN: "",
+    GITHUB_TOKEN: "",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_AUTHOR_NAME: identity.name,
+    GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.name,
+    GIT_COMMITTER_EMAIL: identity.email,
+  };
+  addGitConfig(env, [
+    // The empty value removes the helpers of the user.
+    ["credential.https://github.com.helper", ""],
+    [
+      "credential.https://github.com.helper",
+      `!${shellQuote(process.execPath)} ${shellQuote(helper)}`,
+    ],
+    ["credential.https://github.com.username", "x-access-token"],
+    // The helper selects the account by the repository in the path.
+    ["credential.https://github.com.useHttpPath", "true"],
+    ["http.https://github.com.extraHeader", ""],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    ["user.name", identity.name],
+    ["user.email", identity.email],
+  ]);
+  return env;
+}
+
+/** `git` with the identity and the credentials of the selected account. */
+export async function runGit(args: readonly string[]): Promise<number> {
+  const git = findExecutable("git");
+  const { account } = await selectedAccess(checkoutRepository(git, gitGlobalOptions(args)));
+  return forward(git, args, gitEnvironment(account.identity));
+}
+
+/** `gh` with the token of the selected account. */
+export async function runGh(args: readonly string[]): Promise<number> {
+  const words = args.filter((arg) => !arg.startsWith("-"));
+  if (words[0] === "auth" && words[1] !== "status")
+    throw new Error(
+      "gh-axi manages the GitHub login. Run `gh-axi status` to see the account. Only the user can change it.",
+    );
+  const { rerunGate } = await readSettings();
+  const gh = findExecutable("gh", rerunGate);
+  const token = await (await selectedAccess(findRepository(args))).getToken();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GH_TOKEN: token,
+    GITHUB_TOKEN: token,
+    GH_PROMPT_DISABLED: "1",
+  };
+  delete env[GATE_PASSED];
+  // The gate itself decides which of these commands start a rerun.
+  const needsGate =
+    rerunGate && !process.env[GATE_PASSED] && args.some((arg) => /rerun/iu.test(arg));
+  return needsGate
+    ? forward(rerunGate, args, { ...env, [GATE_PASSED]: "1" })
+    : forward(gh, args, env);
+}
+
+/** The credential protocol of Git. It gives a token only for github.com. */
+export async function runCredentialHelper(args: readonly string[]): Promise<number> {
+  if (args[0] !== "get") return 0;
+  let input = "";
+  for await (const chunk of process.stdin) {
+    input += String(chunk);
+    if (input.length > MAX_CREDENTIAL_REQUEST)
+      throw new Error("The credential request is too long.");
+  }
+  const fields = new Map(
+    input.split("\n").map((line) => {
+      const separator = line.indexOf("=");
+      return [line.slice(0, separator), line.slice(separator + 1)] as const;
+    }),
+  );
+  if (fields.get("protocol") !== "https" || fields.get("host") !== "github.com") return 0;
+  try {
+    const route = fields.get("path");
+    const repository = route ? parseRepository(route.split("/").slice(0, 2).join("/")) : undefined;
+    const token = await (await selectedAccess(repository)).getToken();
+    process.stdout.write(`username=x-access-token\npassword=${token}\n\n`);
+    return 0;
+  } catch (error) {
+    // Without `quit` Git asks the next source, which can be the login of the user.
+    process.stdout.write("quit=1\n\n");
+    throw error;
+  }
+}
+
+/** Run a shim and show its own failures in one line, as Git and gh do. */
+export async function runShim(
+  name: string,
+  run: (args: readonly string[]) => Promise<number>,
+): Promise<void> {
+  try {
+    process.exitCode = await run(process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write(`gh-axi ${name}: ${errorText(error)}\n`);
+    process.exitCode = 1;
+  }
+}
