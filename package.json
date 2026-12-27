@@ -1,0 +1,39 @@
+{
+  "name": "@alexshpunt/gh-axi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GitHub CLI for agents, under the account that the user selects",
+  "bin": {
+    "gh-axi": "dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "shims",
+    "README.md"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "test": "node --test 'test/*.test.ts'",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "axi-sdk-js": "^0.1.8",
+    "proper-lockfile": "^4.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/proper-lockfile": "^4.1.4",
+    "oxfmt": "^0.59.0",
+    "oxlint": "^1.74.0",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
