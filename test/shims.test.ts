@@ -49,7 +49,7 @@ test("the shells of Pi work after a reload that replaced pi-clanker", async (t) 
   for (const name of ["git", "gh", "git-credential-clanker"])
     await writeFile(path.join(clanker, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const script = `
-    const { default: load } = await import(${JSON.stringify(path.join(shims, "../pi/index.js"))});
+    const { default: load } = await import(${JSON.stringify(path.join(shims, "../pi/index.ts"))});
     load();
     const { spawnSync } = await import("node:child_process");
     const shell = spawnSync("bash", ["-c", 'echo $OTHER; command -v git; git --version']);

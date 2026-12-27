@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
  * Pi extension: every shell that Pi starts gets `git` and `gh` of gh-axi.
  *
  * It changes only the environment of the Pi process, so the terminals of the user stay as they are.
+ * The file is TypeScript because a reload of Pi does not read a changed JavaScript file again.
  */
-export default function ghAxi() {
+export default function ghAxi(): void {
   const shims = fileURLToPath(new URL("../shims", import.meta.url));
   const bashEnv = path.join(shims, "bash-env");
   const folders = (process.env.PATH ?? "")
