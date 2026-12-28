@@ -79,7 +79,7 @@ The folder `~/.config/gh-axi` holds the accounts, the logins and the optional fi
 
 ### Broker service
 
-One broker for each machine receives the GitHub events, reads the details from GitHub, and gives them to the listeners. It also starts the deploys of the dev parts, and local services can send a notice to a project through it.
+One broker for each machine receives the GitHub events, reads the details from GitHub, and gives them to the listeners. It also starts the deploys of the dev parts, and local services can send a notice to a project through it. [docs/broker.md](docs/broker.md) gives its behavior and the protocol for its clients.
 
 To install it, copy `systemd/pi-github-broker.service` to `~/.config/systemd/user` and add these lines to `[Service]`:
 
