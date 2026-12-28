@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseOwn } from "../arguments.ts";
+import { brokerSocketPath } from "../broker/paths.ts";
 import { usage } from "../errors.ts";
 import type { Output } from "../output.ts";
 
@@ -38,13 +38,6 @@ function channelsOf(folder: string): string[] {
     ...(listen.includes("alarms") ? [":alarms"] : []),
   ].filter((name): name is string => typeof name === "string" && name.trim() !== "");
   return [...new Set(channels.map((name) => name.trim()))];
-}
-
-function socketPath(): string {
-  return (
-    process.env.PI_GITHUB_BROKER_SOCKET ||
-    path.join(homedir(), ".local/state/pi-agent-github/broker.sock")
-  );
 }
 
 function parseEvent(line: string, channels: readonly string[]): CiEvent | undefined {
@@ -86,7 +79,7 @@ export async function listen(args: readonly string[]): Promise<Output> {
 /** Use one connection. Returns true if events were printed and the command can end. */
 function receive(channels: readonly string[], printed: Set<string>): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = createConnection(socketPath());
+    const socket = createConnection(brokerSocketPath());
     let buffer = "";
     let done = false;
     socket.setEncoding("utf8");

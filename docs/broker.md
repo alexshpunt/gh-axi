@@ -5,10 +5,10 @@ The [README](../README.md#broker-service) tells how to install the broker. This 
 ## Behavior
 
 - The broker finds the project of a repository in the `.linear-project` file of its main checkout. `src/broker/main.ts` holds the list of the folders that it searches.
-- After a start or a reconnect to the event receiver, the broker compares all these repositories with GitHub. Clients get no answer during this comparison, which can take a minute.
+- After a start or a reconnect to the event receiver, the broker compares all these repositories with GitHub. This can take a minute. During this time, clients get no events, and the broker answers only `offers` and `status`.
 - The broker writes an event to the disk before it sends the event. It keeps the event until a listener acknowledges it.
 - If an event waited for one minute or longer, the broker puts a line with its age and original time before the text.
-- If nobody listens to a project for two minutes after a red event, the broker also sends one notice to the channel `:alarms`. The red event stays for the project. A green event before that time cancels the notice.
+- If nobody listens to a project for two minutes after red CI or a failed deploy of a dev part, the broker also sends one notice to the channel `:alarms`. The event stays for the project. If CI becomes green before that time, the broker does not send the notice about red CI.
 
 To see the log, run `journalctl --user -u pi-github-broker.service`.
 

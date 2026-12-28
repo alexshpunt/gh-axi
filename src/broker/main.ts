@@ -7,6 +7,7 @@ import { Accounts } from "../accounts/access.ts";
 import { errorText, noAccountText } from "../errors.ts";
 import { runBroker } from "./broker.ts";
 import { runDeployClient } from "./deploy.ts";
+import { brokerSocketPath, brokerStateDirectory } from "./paths.ts";
 
 async function workerConfig(
   filePath: string,
@@ -50,7 +51,7 @@ async function workerConfig(
 
 async function main(): Promise<void> {
   const home = homedir();
-  const stateDir = path.join(home, ".local/state/pi-agent-github");
+  const stateDir = brokerStateDirectory();
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   const directory = await lstat(stateDir);
   if (
@@ -60,7 +61,7 @@ async function main(): Promise<void> {
   )
     throw new Error("Unsafe broker state directory");
   const release = await lockfile.lock(stateDir, { stale: 10_000, retries: 0 });
-  const socketPath = process.env.PI_GITHUB_BROKER_SOCKET || path.join(stateDir, "broker.sock");
+  const socketPath = brokerSocketPath();
   try {
     try {
       const existing = await lstat(socketPath);
