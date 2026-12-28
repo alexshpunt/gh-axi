@@ -1,0 +1,15 @@
+[Unit]
+Description=GitHub event broker of gh-axi
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Set PI_GITHUB_BROKER_WORKSPACE and GH_AXI_ROOT in the installed copy.
+ExecStart=/usr/bin/env node ${GH_AXI_ROOT}/dist/broker/main.js
+Restart=always
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

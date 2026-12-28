@@ -284,9 +284,10 @@ export class GithubClient {
     method: string,
     route: string,
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<{ data: T; next?: string }> {
     const readOnly = method === "GET" || method === "HEAD" || method === "OPTIONS";
-    return (await this.#json(method, route, body, readOnly)) as { data: T; next?: string };
+    return (await this.#json(method, route, body, readOnly, signal)) as { data: T; next?: string };
   }
 
   /** Make one GraphQL operation; partial data/errors never look like a successful mutation. */
@@ -294,13 +295,14 @@ export class GithubClient {
     query: string,
     variables: Record<string, unknown>,
     operationName?: string,
+    signal?: AbortSignal,
   ): Promise<T> {
     if (typeof query !== "string" || !query.trim() || !isRecord(variables))
       throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
     const readOnly = isGraphqlRead({ query, variables });
     const effect = readOnly ? "not-applied" : "unknown";
     const body = { query, variables, ...(operationName ? { operationName } : {}) };
-    const { data } = await this.#json("POST", "/graphql", body, readOnly);
+    const { data } = await this.#json("POST", "/graphql", body, readOnly, signal);
     if (!isRecord(data)) throw new GithubApiError("GH_INVALID_RESPONSE", effect);
     if (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length > 0))
       throw new GithubApiError(
@@ -320,8 +322,13 @@ export class GithubClient {
    * Only GET follows trusted API redirects or credential-free GitHub download redirects.
    * A response is capped at 25 MiB, and the whole request at 20 seconds.
    */
-  async request(method: string, route: string, body?: unknown): Promise<GithubResponse> {
-    return this.#send(method, route, body, isRead(method, apiUrl(route), body), true);
+  async request(
+    method: string,
+    route: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<GithubResponse> {
+    return this.#send(method, route, body, isRead(method, apiUrl(route), body), true, signal);
   }
 
   async #json(
@@ -329,8 +336,9 @@ export class GithubClient {
     route: string,
     body: unknown,
     readOnly: boolean,
+    caller: AbortSignal | undefined,
   ): Promise<{ data: unknown; next?: string }> {
-    const response = await this.#send(method, route, body, readOnly, false);
+    const response = await this.#send(method, route, body, readOnly, false, caller);
     const data =
       response.status === 204 || response.status === 205 || method === "HEAD"
         ? undefined
@@ -363,6 +371,7 @@ export class GithubClient {
     body: unknown,
     readOnly: boolean,
     followDownloads: boolean,
+    caller: AbortSignal | undefined,
   ): Promise<GithubResponse> {
     if (!methods.has(method)) throw new GithubApiError("GH_INVALID_METHOD", "not-applied");
     const initialUrl = apiUrl(route);
@@ -378,7 +387,8 @@ export class GithubClient {
       if (typeof encoded !== "string" || Buffer.byteLength(encoded) > maximumRequestBytes)
         throw new GithubApiError("GH_INVALID_INPUT", "not-applied");
     }
-    const signal = AbortSignal.timeout(requestTimeoutMs);
+    const timeout = AbortSignal.timeout(requestTimeoutMs);
+    const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
     let token: string;
     try {
       signal.throwIfAborted();

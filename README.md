@@ -75,7 +75,25 @@ The folder `~/.config/gh-axi` holds the accounts, the logins and the optional fi
 ## CI events
 
 - `gh-axi ci wait` waits for the CI of a commit, branch, PR or run. Start it in the background. The exit code is 0 if CI passed, 1 if it failed or was cancelled (then the output has a `cancelled` line), 3 if it did not end in time (`--timeout <minutes>`, default 360), 4 if there is no CI and 5 if gh-axi could not read it. As in all commands, 2 is a wrong argument. Manual and scheduled runs of the commit count too.
-- `gh-axi ci listen` prints the CI events of the projects in the nearest `.linear-project` file that has `"listen": "ci"`, and then ends. The GitHub broker service keeps an event until this command has printed it, so no event is lost between two calls.
+- `gh-axi ci listen` prints the CI events of the projects in the nearest `.linear-project` file that has `"listen": "ci"`, and then ends. The broker service keeps an event until this command has printed it, so no event is lost between two calls.
+
+### Broker service
+
+One broker for each machine receives the GitHub events, reads the details from GitHub, and gives them to the listeners. It also starts the deploys of the dev parts, and local services can send a notice to a project through it.
+
+To install it, copy `systemd/pi-github-broker.service` to `~/.config/systemd/user` and add these lines to `[Service]`:
+
+```ini
+Environment=PI_GITHUB_BROKER_WORKSPACE=octo
+Environment=GH_AXI_ROOT=/path/to/gh-axi
+```
+
+`PI_GITHUB_BROKER_WORKSPACE` is the Linear workspace and also the owner of the repositories. Then run `systemctl --user enable --now pi-github-broker.service`.
+
+- The broker works under the default account, which must be a GitHub App that is installed on all these repositories. After you change the default account, restart the service.
+- It reads the address and the token of the event receiver from `~/.config/agent-infrastructure/worker.json`.
+- The socket `broker.sock` and the state are in `~/.local/state/pi-agent-github`. The state holds the events that wait for a listener. A restart loses nothing.
+- After an update of gh-axi, run `npm run build` and restart the service.
 
 ## Development
 
