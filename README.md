@@ -37,7 +37,7 @@ gh-axi status                                                      # the account
 
 ## Agent setup
 
-Agents get `git`, `gh` and `gh-axi` from the folder `shims` of the package. In the examples, replace `/path/to/gh-axi` with the folder of the package: `npm root --global` prints the folder above it, `@alexshpunt/gh-axi`.
+Agents get `git` and `gh` from the folder `shims` of the package. In the examples, replace `/path/to/gh-axi` with the folder of the package: `npm root --global` prints the folder above it, `@alexshpunt/gh-axi`.
 
 **Pi**: add this folder to `packages` in `~/.pi/agent/settings.json`.
 

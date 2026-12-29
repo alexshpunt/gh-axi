@@ -38,14 +38,6 @@ test("a login shell of an agent also has the shims", async (t) => {
   assert.equal(stdout.trim(), path.resolve(import.meta.dirname, "../shims/git"));
 });
 
-test("the shell of an agent has gh-axi without a global install", async (t) => {
-  const box = await Sandbox.create(t);
-  await box.account("work");
-  const { stdout } = await box.shell("command -v gh-axi");
-  assert.equal(stdout.trim(), path.join(shims, "gh-axi"));
-  assert.deepEqual(await box.shell("gh-axi status"), await box.shell(`${box.command} status`));
-});
-
 test("the shells of Pi work after a reload that replaced pi-clanker", async (t) => {
   const box = await Sandbox.create(t);
   await box.account("work");
