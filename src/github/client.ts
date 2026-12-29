@@ -31,6 +31,12 @@ export interface GithubCredentials {
   readonly quotaOwner: string;
 }
 
+/** Refuses a change by an error. It runs with the token, directly before the request. */
+export type ApproveRequest = (
+  request: { readonly method: string; readonly url: string; readonly body?: unknown },
+  token: string,
+) => Promise<void>;
+
 /** Original response bytes and safe metadata, with no redirect URLs or authentication headers. */
 export interface GithubResponse {
   readonly status: number;
@@ -267,14 +273,20 @@ function redirectTarget(raw: string | null, current: string, download: boolean):
 export class GithubClient {
   readonly #credentials: GithubCredentials;
   readonly #fetch: typeof fetch;
+  readonly #approve?: ApproveRequest;
 
   readonly coordinator: GithubRequestCoordinator;
   constructor(
     credentials: GithubCredentials,
-    options: { fetcher: typeof fetch; coordinator: GithubRequestCoordinator },
+    options: {
+      fetcher: typeof fetch;
+      coordinator: GithubRequestCoordinator;
+      approve?: ApproveRequest;
+    },
   ) {
     this.#credentials = credentials;
     this.#fetch = options.fetcher;
+    this.#approve = options.approve;
     this.coordinator = options.coordinator;
   }
 
@@ -409,6 +421,7 @@ export class GithubClient {
         error instanceof Error && !signal.aborted ? error.message : undefined,
       );
     }
+    if (!readOnly) await this.#approve?.({ method, url: initialUrl, body }, token);
     const effect: Effect = readOnly ? "not-applied" : "unknown";
     const owner = this.#credentials.quotaOwner;
     let url = initialUrl;

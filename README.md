@@ -68,10 +68,17 @@ To check an agent, let it run `gh-axi status`. The line `git` tells if `git` and
 The folder `~/.config/gh-axi` holds the accounts, the logins and the optional file `config.json`:
 
 ```json
-{ "rerunGate": "/path/to/gate/gh" }
+{ "rerunGate": "/path/to/gate/gh", "textGate": "/path/to/text-gate" }
 ```
 
 `rerunGate` is a program that gets each `gh` command about a CI rerun. It must refuse the command, or run the next `gh` on `PATH`.
+
+`textGate` is a program that checks each text before it goes to GitHub, for example for private names in a public repository. GitHub keeps each version of a text, so a check in CI is too late. gh-axi starts the program before each command of `gh` and before each change that it makes itself, with one JSON object on the standard input:
+
+- `{ "args", "repository", "input" }` for a command of `gh`: its arguments, the repository that `gh` selects, and the standard input if an argument such as `--body-file -` reads it.
+- `{ "method", "url", "body" }` for a request of gh-axi.
+
+`GH_TOKEN` has the token of the account. Exit code 0 lets the command pass. With any other code, gh-axi sends nothing and shows the standard error of the program. It also sends nothing if the program does not start.
 
 ## CI events
 

@@ -6,6 +6,8 @@ import { configDirectory } from "./accounts/access.ts";
 export interface Settings {
   /** A `gh` wrapper that must approve each CI rerun. It runs instead of `gh` for these commands. */
   readonly rerunGate?: string;
+  /** A program that must approve each text before it goes to GitHub. */
+  readonly textGate?: string;
 }
 
 export async function readSettings(directory = configDirectory()): Promise<Settings> {
@@ -23,10 +25,12 @@ export async function readSettings(directory = configDirectory()): Promise<Setti
   } catch {
     throw new Error(`${file} is not valid JSON.`);
   }
-  const gate = (value as Settings | null)?.rerunGate;
-  if (gate === undefined) return {};
-  // Without the gate a rerun would start without approval, so a wrong value is an error.
-  if (typeof gate !== "string" || !path.isAbsolute(gate))
-    throw new Error(`"rerunGate" in ${file} must be an absolute path.`);
-  return { rerunGate: gate };
+  const settings = value as Settings | null;
+  // Without its gate a rerun or a text would pass without approval, so a wrong value is an error.
+  for (const name of ["rerunGate", "textGate"] as const) {
+    const gate: unknown = settings?.[name];
+    if (gate !== undefined && (typeof gate !== "string" || !path.isAbsolute(gate)))
+      throw new Error(`"${name}" in ${file} must be an absolute path.`);
+  }
+  return { rerunGate: settings?.rerunGate, textGate: settings?.textGate };
 }
