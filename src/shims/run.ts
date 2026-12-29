@@ -3,9 +3,10 @@ import { constants } from "node:os";
 import path from "node:path";
 import type { GithubIdentity } from "../accounts/types.ts";
 import { findRepository, selectedAccess } from "../context.ts";
-import { errorText } from "../errors.ts";
+import { errorOutput } from "../errors.ts";
 import { checkoutRepository, gitGlobalOptions, parseRepository } from "../repository.ts";
 import { readSettings } from "../settings.ts";
+import { approveCommand } from "../text-gate.ts";
 import { enterShim, findExecutable, shimDirectory } from "./executable.ts";
 
 /** Set for the `gh` that the rerun gate starts, so the shim does not ask the gate again. */
@@ -14,14 +15,22 @@ const MAX_CREDENTIAL_REQUEST = 4096;
 /** On these hosts Git must not use the login of the user. */
 const GIT_HOSTS = ["github.com", "gist.github.com"];
 
-/** Run a program in place of this process: same streams, signals and exit code. */
+/**
+ * Run a program in place of this process: same streams, signals and exit code. `input` replaces a
+ * standard input that this process has read already.
+ */
 function forward(
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
+  input?: Buffer,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, stdio: "inherit" });
+    const stdin = input === undefined ? "inherit" : "pipe";
+    const child = spawn(command, args, { env, stdio: [stdin, "inherit", "inherit"] });
+    // A program can end before it has read everything.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
       process.on(signal, () => child.kill(signal));
     child.on("error", reject);
@@ -89,7 +98,9 @@ export async function runGh(args: readonly string[]): Promise<number> {
     );
   const { rerunGate } = await readSettings();
   const gh = findExecutable("gh", rerunGate);
-  const token = await (await selectedAccess(findRepository(args))).getToken();
+  const repository = findRepository(args);
+  const token = await (await selectedAccess(repository)).getToken();
+  const input = await approveCommand(args, repository, token);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GH_TOKEN: token,
@@ -101,8 +112,8 @@ export async function runGh(args: readonly string[]): Promise<number> {
   const needsGate =
     rerunGate && !process.env[GATE_PASSED] && args.some((arg) => /rerun/iu.test(arg));
   return needsGate
-    ? forward(rerunGate, args, { ...env, [GATE_PASSED]: "1" })
-    : forward(gh, args, env);
+    ? forward(rerunGate, args, { ...env, [GATE_PASSED]: "1" }, input)
+    : forward(gh, args, env, input);
 }
 
 /** The credential protocol of Git. It gives a token only for the hosts of GitHub. */
@@ -134,7 +145,7 @@ export async function runCredentialHelper(args: readonly string[]): Promise<numb
   }
 }
 
-/** Run a shim and show its own failures in one line, as Git and gh do. */
+/** Run a shim and show its own failures as Git and gh do. */
 export async function runShim(
   name: string,
   run: (args: readonly string[]) => Promise<number>,
@@ -143,7 +154,8 @@ export async function runShim(
     enterShim(name);
     process.exitCode = await run(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write(`gh-axi ${name}: ${errorText(error)}\n`);
+    const { error: text, help = [] } = errorOutput(error);
+    process.stderr.write(`gh-axi ${name}: ${[text, ...help].join("\n")}\n`);
     process.exitCode = 1;
   }
 }

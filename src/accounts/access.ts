@@ -3,6 +3,7 @@ import path from "node:path";
 import { githubFetch } from "../github/api-fetch.ts";
 import { GithubClient, type GithubCredentials } from "../github/client.ts";
 import { GithubRequestCoordinator } from "../github/request-coordinator.ts";
+import { approveRequest } from "../text-gate.ts";
 import { appToken } from "../worker/client.ts";
 import { refreshUserToken } from "./oauth.ts";
 import { AccountStore, type SelectedAccount } from "./store.ts";
@@ -63,6 +64,7 @@ export class Accounts {
     const client = new GithubClient(credentials, {
       fetcher: githubFetch(),
       coordinator: this.coordinator,
+      approve: approveRequest,
     });
     return { ...selected, client, getToken };
   }
