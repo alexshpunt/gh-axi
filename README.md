@@ -11,11 +11,12 @@ gh-axi runs on Linux and WSL. It needs Node.js 24, `git`, `gh` and `flock`.
 ## Install
 
 ```bash
-npm install
-npm install --global .
+npm install --global https://github.com/alexshpunt/gh-axi/releases/latest/download/gh-axi.tgz
 ```
 
-The global command is a link to this folder. After an update, run `npm run build`.
+Run the same command to update. The package `gh-axi` in the npm registry is a different program.
+
+The agents of Circus have this program as `hc github`, without an install.
 
 ## Accounts
 
@@ -36,7 +37,7 @@ gh-axi status                                                      # the account
 
 ## Agent setup
 
-Agents get `git`, `gh` and `gh-axi` from the folder `shims`. An agent does not need the global install. In the examples, replace `/path/to/gh-axi` with this folder.
+Agents get `git`, `gh` and `gh-axi` from the folder `shims` of the package. In the examples, replace `/path/to/gh-axi` with the folder of the package: `npm root --global` prints the folder above it, `@alexshpunt/gh-axi`.
 
 **Pi**: add this folder to `packages` in `~/.pi/agent/settings.json`.
 
@@ -100,5 +101,7 @@ Environment=GH_AXI_ROOT=/path/to/gh-axi
 ```bash
 npm run check   # format, lint, types and tests
 ```
+
+A tag `v<version>` that matches `package.json` makes a GitHub release: `gh-axi.tgz`, and `hc-github.tgz` for Circus with the names of its commands ([scripts/hc-names.ts](scripts/hc-names.ts)).
 
 The tests run the real program against a GitHub server on this machine. The files in `test/approved` hold the output that the user approved. To write them again, run the tests with `GH_AXI_WRITE_APPROVED=1`, and show the difference to the user before you commit it.

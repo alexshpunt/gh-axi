@@ -1,8 +1,15 @@
 {
   "name": "@alexshpunt/gh-axi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "GitHub CLI for agents, under the account that the user selects",
+  "homepage": "https://github.com/alexshpunt/gh-axi#readme",
+  "license": "MIT",
+  "author": "Alex Shpunt",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexshpunt/gh-axi.git"
+  },
   "bin": {
     "gh-axi": "dist/bin.js"
   },
@@ -16,7 +23,7 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/hc-names.ts",
     "typecheck": "tsc --noEmit",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
@@ -37,6 +44,10 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
+  "bundledDependencies": [
+    "@toon-format/toon",
+    "proper-lockfile"
+  ],
   "engines": {
     "node": ">=24"
   },
