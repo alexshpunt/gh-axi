@@ -61,10 +61,10 @@ Agents get `git` and `gh` from the folder `shims` of the package. In the example
 set = { BASH_ENV = "/path/to/gh-axi/shims/bash-env" }
 ```
 
-**Windows**: Pi needs no other setup. Claude Code and Codex also run commands in PowerShell, which does not read `bash-env`. So give them the `PATH` with the folder `windows` of the package in front. This prints it in quotes, ready for both files:
+**Windows**: Pi needs no other setup. Claude Code and Codex also run commands in PowerShell, which does not read `bash-env`. So give them the `PATH` with the folder `shims` in front. This prints it in quotes, ready for both files:
 
 ```powershell
-ConvertTo-Json "$(npm root --global)\@alexshpunt\gh-axi\windows;$env:PATH"
+ConvertTo-Json "$(npm root --global)\@alexshpunt\gh-axi\shims;$env:PATH"
 ```
 
 - Claude Code: put it into `~/.claude/settings.json` as `"env": { "PATH": "C:\\..." }`. If you have Git Bash, also add the hook above, with slashes in the path: `C:/path/to/gh-axi/shims/bash-env`.

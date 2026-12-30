@@ -9,13 +9,9 @@ import { fileURLToPath } from "node:url";
  * The file is TypeScript because a reload of Pi does not read a changed JavaScript file again.
  */
 export default function ghAxi(): void {
-  const isWindows = process.platform === "win32";
-  const shims = fileURLToPath(new URL(isWindows ? "../windows" : "../shims", import.meta.url));
+  const shims = fileURLToPath(new URL("../shims", import.meta.url));
   // Bash on Windows also takes a path with slashes, and a backslash has another meaning for it.
-  const bashEnv = fileURLToPath(new URL("../shims/bash-env", import.meta.url)).replaceAll(
-    path.sep,
-    "/",
-  );
+  const bashEnv = path.join(shims, "bash-env").replaceAll(path.sep, "/");
   const folders = (process.env.PATH ?? "")
     .split(path.delimiter)
     .filter((folder) => folder !== shims)
