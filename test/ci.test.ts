@@ -178,40 +178,46 @@ class FakeBroker {
   }
 }
 
-test("ci listen gives the waiting events of its project once, also after a restart", async (t) => {
-  const box = await Sandbox.create(t);
-  const broker = new FakeBroker(path.join(box.directory, "run/broker.sock"));
-  await broker.start();
-  t.after(() => broker.stop());
-  await writeFile(
-    path.join(box.app, ".linear-project"),
-    JSON.stringify({ project: "App", listen: "ci" }),
-  );
-  const cwd = path.join(box.app, "src");
-  await mkdir(cwd);
-  const listen = () =>
-    box.run(["ci", "listen"], { cwd, env: { PI_GITHUB_BROKER_SOCKET: broker.file } });
+const onlyLinux = { skip: process.platform === "win32" && "the broker runs only on Linux" };
 
-  // The events arrived while no manager listened.
-  broker.events.set("1", { project: "App", message: "main is red" });
-  broker.events.set("2", { project: "App", message: "PR 5 is green" });
-  broker.events.set("3", { project: "Other", message: "not for this manager" });
-  const first = await listen();
-  assert.equal(first.code, 0, first.stderr);
-  assert.match(first.stdout, /main is red[\s\S]*PR 5 is green/u);
-  assert.ok(!first.stdout.includes("not for this manager"));
-  assert.deepEqual([...broker.events.keys()], ["3"]);
+test(
+  "ci listen gives the waiting events of its project once, also after a restart",
+  onlyLinux,
+  async (t) => {
+    const box = await Sandbox.create(t);
+    const broker = new FakeBroker(path.join(box.directory, "run/broker.sock"));
+    await broker.start();
+    t.after(() => broker.stop());
+    await writeFile(
+      path.join(box.app, ".linear-project"),
+      JSON.stringify({ project: "App", listen: "ci" }),
+    );
+    const cwd = path.join(box.app, "src");
+    await mkdir(cwd);
+    const listen = () =>
+      box.run(["ci", "listen"], { cwd, env: { PI_GITHUB_BROKER_SOCKET: broker.file } });
 
-  // The next command waits while the broker is down, and gets only the new event.
-  await broker.stop();
-  const second = listen();
-  broker.events.set("4", { project: "App", message: "main is green" });
-  await broker.start();
-  const { stdout } = await second;
-  assert.match(stdout, /main is green/u);
-  assert.ok(!stdout.includes("main is red"));
-  assert.deepEqual([...broker.events.keys()], ["3"]);
-});
+    // The events arrived while no manager listened.
+    broker.events.set("1", { project: "App", message: "main is red" });
+    broker.events.set("2", { project: "App", message: "PR 5 is green" });
+    broker.events.set("3", { project: "Other", message: "not for this manager" });
+    const first = await listen();
+    assert.equal(first.code, 0, first.stderr);
+    assert.match(first.stdout, /main is red[\s\S]*PR 5 is green/u);
+    assert.ok(!first.stdout.includes("not for this manager"));
+    assert.deepEqual([...broker.events.keys()], ["3"]);
+
+    // The next command waits while the broker is down, and gets only the new event.
+    await broker.stop();
+    const second = listen();
+    broker.events.set("4", { project: "App", message: "main is green" });
+    await broker.start();
+    const { stdout } = await second;
+    assert.match(stdout, /main is green/u);
+    assert.ok(!stdout.includes("main is red"));
+    assert.deepEqual([...broker.events.keys()], ["3"]);
+  },
+);
 
 test("ci listen refuses a folder that does not listen", async (t) => {
   const box = await Sandbox.create(t);

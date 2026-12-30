@@ -44,11 +44,12 @@ export async function saveFull(content: string | Uint8Array, extension = "txt"):
   );
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
-  if (!info.isDirectory() || info.uid !== process.getuid?.())
+  if (!info.isDirectory() || (!isWindows && info.uid !== process.getuid?.()))
     throw new Error(`${directory} belongs to another user.`);
   const file = path.join(directory, `${randomUUID().slice(0, 8)}.${extension}`);
   await writeFile(file, content, { mode: 0o600 });
-  return file;
+  // TOON doubles each backslash. Windows and its shells also read a path with slashes.
+  return isWindows ? file.replaceAll("\\", "/") : file;
 }
 
 export interface CutText {

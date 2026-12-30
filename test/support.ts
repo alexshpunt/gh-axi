@@ -328,7 +328,7 @@ export async function assertApproved(name: string, result: RunResult): Promise<v
     ...(result.stderr ? ["stderr:", result.stderr] : []),
   ]
     .join("\n")
-    .replaceAll(/\S*[\\/]gh-axi-output(?:-\d+)?[\\/][0-9a-f]{8}\.(\w+)/gu, "<full output>.$1");
+    .replaceAll(/"?[^\s"]*\/gh-axi-output(?:-\d+)?\/[0-9a-f]{8}\.(\w+)"?/gu, "<full output>.$1");
   const file = path.join(root, "test/approved", `${name}.txt`);
   if (process.env.GH_AXI_WRITE_APPROVED === "1") {
     await mkdir(path.dirname(file), { recursive: true });

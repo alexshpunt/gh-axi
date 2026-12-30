@@ -455,7 +455,7 @@ test("api cuts a large response and gives the path of the full output", async (t
   box.github.on("GET", "/repos/octo/app/large", { body: large });
   const cut = await box.run(["api", "repos/octo/app/large"]);
   assert.ok(cut.stdout.length < 25_000);
-  const file = /(\/\S+\.txt)/u.exec(cut.stderr)?.[1] ?? "";
+  const file = /((?:[A-Z]:)?\/\S+\.txt)/u.exec(cut.stderr)?.[1] ?? "";
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), large);
   await assertApproved("api-cut", { ...cut, stdout: "<first 20,000 characters>" });
   const full = await box.run(["api", "repos/octo/app/large", "--full"]);
