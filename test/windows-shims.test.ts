@@ -32,6 +32,7 @@ test("git and gh use the account in each shell of an agent", async (t) => {
     [bash, ["-c"], { ...env, BASH_ENV: bashEnv }],
     [bash, ["-lc"], { ...env, BASH_ENV: bashEnv }],
   ];
+  const cli = path.join(shims, "../dist/bin.js").replaceAll("\\", "/");
   for (const [shell, args, shellEnv] of shells) {
     const inShell = (command: string, more = {}) =>
       box.spawn(shell, [...args, command], { env: { ...shellEnv, ...more } });
@@ -41,7 +42,7 @@ test("git and gh use the account in each shell of an agent", async (t) => {
     assert.equal(author(), "Name of work <work@example.com>|Agent", name);
     const list = await inShell("gh release list -R octo/app", { FAKE_GH_EXIT: "0" });
     assert.match(list.stdout, /token=token-of-work\r?\n\[release\]/u, name + list.stderr);
-    const status = await inShell(`node "${path.join(shims, "../dist/bin.js")}" status`);
+    const status = await inShell(`node ${cli} status`);
     assert.match(status.stdout, /git and gh in this shell use this account/u, name);
   }
   // A PowerShell below Git Bash gets its PATH.
