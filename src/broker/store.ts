@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, rename, unlink } from "node:fs/promises";
+import { mkdir, open, unlink } from "node:fs/promises";
 import path from "node:path";
+import { isPrivate, isWindows, replaceFile } from "../windows.ts";
 import type { CiState } from "./ci-state.ts";
 import type { NoticeRequest } from "./notices.ts";
 import type { GithubEvent } from "./transport.ts";
@@ -63,12 +64,7 @@ export class BrokerStore {
     try {
       file = await open(this.#file, constants.O_RDONLY | constants.O_NOFOLLOW);
       const stat = await file.stat();
-      if (
-        !stat.isFile() ||
-        stat.uid !== process.getuid?.() ||
-        (stat.mode & 0o077) !== 0 ||
-        stat.size > 32 * 1024 * 1024
-      )
+      if (!stat.isFile() || !isPrivate(stat) || stat.size > 32 * 1024 * 1024)
         throw new Error("Unsafe broker state file");
       const data: unknown = JSON.parse(await file.readFile("utf8"));
       if (!data || typeof data !== "object" || Array.isArray(data))
@@ -102,12 +98,15 @@ export class BrokerStore {
       } finally {
         await file.close();
       }
-      await rename(temp, this.#file);
-      const parent = await open(directory, "r");
-      try {
-        await parent.sync();
-      } finally {
-        await parent.close();
+      await replaceFile(temp, this.#file);
+      // Windows cannot open a folder to write its names to the disk.
+      if (!isWindows) {
+        const parent = await open(directory, "r");
+        try {
+          await parent.sync();
+        } finally {
+          await parent.close();
+        }
       }
       this.state = next;
     } finally {

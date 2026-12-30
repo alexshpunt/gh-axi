@@ -89,9 +89,6 @@ test("the program works in a folder with spaces and Cyrillic letters", async (t)
 test("it tells what is missing", async (t) => {
   const box = await Sandbox.create(t);
   await box.account("work");
-  const listen = await box.run(["ci", "listen"]);
-  assert.equal(listen.code, 2);
-  assert.match(listen.stdout, /only on Linux/u);
   await rm(path.join(box.directory, "bin"), { recursive: true });
   assert.match((await box.run(["release", "list"])).stdout, /gh is not installed/u);
 });

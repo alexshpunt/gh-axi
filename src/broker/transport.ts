@@ -1,6 +1,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { chmod, lstat, unlink } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { newEndpoint, publishEndpoint } from "./connection.ts";
 import type { NoticeInput, NoticeReply } from "./notices.ts";
 
 export interface GithubEvent {
@@ -339,6 +340,7 @@ export async function createBrokerSocket(options: BrokerSocketOptions): Promise<
       session?: string;
     }
   >();
+  const endpoint = newEndpoint(options.path);
   const server: Server = createServer((socket) => {
     const client: BrokerClient = {
       send: (message) => {
@@ -410,6 +412,8 @@ export async function createBrokerSocket(options: BrokerSocketOptions): Promise<
                 message.alarm,
                 message.status,
               );
+            } else if (message.type === "hello" && endpoint.secret) {
+              client.send({ type: "hello", proof: endpoint.secret });
             } else if (message.type === "ack" && typeof message.id === "string") {
               await options.onAck(client, message.id);
             } else throw new Error("Invalid client message");
@@ -424,13 +428,14 @@ export async function createBrokerSocket(options: BrokerSocketOptions): Promise<
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(options.path, () => {
+    server.listen(endpoint.path, () => {
       server.off("error", reject);
       resolve();
     });
   });
   let identity;
   try {
+    await publishEndpoint(options.path, endpoint);
     identity = await lstat(options.path);
     await chmod(options.path, 0o600);
   } catch (error) {

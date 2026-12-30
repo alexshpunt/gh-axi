@@ -181,11 +181,13 @@ exit "\${FAKE_GH_EXIT:-0}"
     };
   }
   get #windowsEnv(): Record<string, string> {
-    const { SystemRoot = "", ComSpec = "", PATH = "" } = process.env;
+    const { SystemRoot = "", ComSpec = "", PATH = "", PATHEXT = "" } = process.env;
     const git = PATH.split(";").find((folder) => existsSync(path.join(folder, "git.exe"))) ?? "";
     return {
       SystemRoot,
       ComSpec,
+      // PowerShell finds an `.exe` by its short name only with this list.
+      PATHEXT,
       PATH: [path.join(this.directory, "bin"), path.dirname(process.execPath), git].join(";"),
       USERPROFILE: path.join(this.directory, "home"),
       TEMP: path.join(this.directory, "tmp"),
