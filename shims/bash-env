@@ -8,12 +8,18 @@ if [ -z "${_gh_axi_loading:-}" ] && [ -r "${GH_AXI_ORIGINAL_BASH_ENV:-}" ]; then
   unset _gh_axi_loading
 fi
 _gh_axi_shims="${BASH_SOURCE[0]%/*}"
-# Git Bash on Windows gets C:/folder, but a colon separates the folders of PATH.
-case "$_gh_axi_shims" in
-  [A-Za-z]:/*)
-    _gh_axi_drive="${_gh_axi_shims%%:*}"
-    _gh_axi_shims="/${_gh_axi_drive,}${_gh_axi_shims#*:}"
-    unset _gh_axi_drive
+case "$OSTYPE" in
+  msys*)
+    # A PowerShell that this shell starts needs the programs of Windows.
+    _gh_axi_shims="${_gh_axi_shims%/*}/windows"
+    # The path can begin with C:/, but a colon separates the folders of PATH.
+    case "$_gh_axi_shims" in
+      [A-Za-z]:/*)
+        _gh_axi_drive="${_gh_axi_shims%%:*}"
+        _gh_axi_shims="/${_gh_axi_drive,}${_gh_axi_shims#*:}"
+        unset _gh_axi_drive
+        ;;
+    esac
     ;;
 esac
 case "$PATH" in

@@ -2,10 +2,11 @@
  * Starts a script of gh-axi with Node.js, with the same arguments, streams and exit code.
  *
  * Windows starts only an `.exe` by the names `git` and `gh`. A batch file is no replacement: it changes quotes, percent
- * signs and line breaks in the arguments. scripts/windows-programs.ts builds two programs from this file:
+ * signs and line breaks in the arguments. scripts/windows-programs.ts builds the programs from this file:
  *
- * - `shims/git.exe` and `shims/gh.exe` run the script with their own name beside them.
- * - `windows/gh-axi-broker.exe` (with BROKER) has no window. It runs the broker and starts it again after it ended.
+ * - `git.exe` and `gh.exe` run the script with their name in the folder `shims`. They are not in that folder, because
+ *   PowerShell would find the script there first and could not run it.
+ * - `gh-axi-broker.exe` (with BROKER) has no window. It runs the broker and starts it again after it ended.
  */
 #define UNICODE
 #define _WIN32_WINNT 0x0A00
@@ -36,16 +37,12 @@ static const wchar_t *arguments(void) {
   return rest;
 }
 
-/* The path of this program without `.exe`, or the script of the broker. */
+/* Another folder of the package has the script of this program. */
 static void find_script(void) {
   DWORD length = GetModuleFileNameW(NULL, script, MAX_LINE);
-  if (length == 0 || length >= MAX_LINE) fail(L"gh-axi: the path of this program is too long.\n");
-#ifdef BROKER
-  wcscpy(wcsrchr(script, L'\\'), L"\\..\\dist\\broker\\main.js");
-#else
-  wchar_t *extension = wcsrchr(script, L'.');
-  if (extension) *extension = 0;
-#endif
+  if (length == 0 || length >= MAX_LINE - 100) fail(L"gh-axi: the path of this program is too long.\n");
+  wchar_t *name = wcsrchr(script, L'\\');
+  wcscpy(name, L"\\..\\" SCRIPT);
 }
 
 /* Only PATH counts. Without it, Windows looks into the current folder first, and that can be any repository. */

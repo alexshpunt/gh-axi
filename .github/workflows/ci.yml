@@ -31,9 +31,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows-programs
-          path: |
-            shims/*.exe
-            windows/*.exe
+          path: windows/*.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -54,6 +52,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: windows-programs
+          path: windows
       - run: mv "$(npm pack | tail -n 1)" gh-axi.tgz
       - run: test "$(tar -tzf gh-axi.tgz | grep -c '\.exe$')" = 3
       # The package for Circus, see scripts/hc-names.ts.

@@ -5,6 +5,8 @@ import path from "node:path";
 import { test as anyTest, type TestContext } from "node:test";
 import { Sandbox, shims } from "./support.ts";
 
+const programs = path.join(shims, "../windows");
+
 const test = (name: string, run: (t: TestContext) => Promise<void>) =>
   anyTest(name, { skip: process.platform !== "win32" }, run);
 
@@ -12,7 +14,7 @@ const { SystemRoot = "", ProgramFiles = "" } = process.env;
 const powershell = path.join(SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
 const bash = path.join(ProgramFiles, "Git/bin/bash.exe");
 const bashEnv = path.join(shims, "bash-env").replaceAll("\\", "/");
-const agentPath = (box: Sandbox) => `${shims};${box.env.PATH}`;
+const agentPath = (box: Sandbox) => `${programs};${box.env.PATH}`;
 
 test("git and gh use the account in each shell of an agent", async (t) => {
   const box = await Sandbox.create(t);
@@ -44,6 +46,13 @@ test("git and gh use the account in each shell of an agent", async (t) => {
     const status = await inShell(`node "${path.join(shims, "../dist/bin.js")}" status`);
     assert.match(status.stdout, /git and gh in this shell use this account/u, name);
   }
+  // A PowerShell below Git Bash gets its PATH.
+  const nested = await box.spawn(
+    bash,
+    ["-c", "powershell.exe -NoProfile -Command '(Get-Command git).Source'"],
+    { env: { PATH: `${box.env.PATH};${path.dirname(powershell)}`, BASH_ENV: bashEnv } },
+  );
+  assert.equal(nested.stdout.trim(), path.join(programs, "git.exe"), nested.stderr);
   // The shell of the user has no shims.
   await box.spawn("git", ["commit", "-q", "--allow-empty", "-m", "User"]);
   assert.equal(author(), "Human <human@example.com>|User");
@@ -54,7 +63,7 @@ test("the programs keep each argument, the input and the exit code", async (t) =
   await box.account("work");
   const env = { PATH: agentPath(box), FAKE_GH_EXIT: "7" };
   const args = ["release", 'a "b" \\"', "one\r\ntwo", "Привет %PATH% & ^ | >", "", "C:\\x y\\"];
-  const gh = await box.spawn(path.join(shims, "gh.exe"), args, { env });
+  const gh = await box.spawn(path.join(programs, "gh.exe"), args, { env });
   assert.equal(
     gh.stdout,
     ["token=token-of-work", ...args.map((arg) => `[${arg}]`), ""].join("\n"),
@@ -63,7 +72,7 @@ test("the programs keep each argument, the input and the exit code", async (t) =
   assert.equal(gh.code, 7);
   const input = 'Сообщение\n\nwith "quotes"\n';
   const commit = ["commit", "-q", "--allow-empty", "-F", "-"];
-  assert.equal((await box.spawn(path.join(shims, "git.exe"), commit, { env, input })).code, 0);
+  assert.equal((await box.spawn(path.join(programs, "git.exe"), commit, { env, input })).code, 0);
   assert.equal((await box.spawn("git", ["log", "-1", "--format=%B"])).stdout.trim(), input.trim());
 });
 
@@ -71,7 +80,7 @@ test("git gets the login of the account, and gh asks the text gate", async (t) =
   const box = await Sandbox.create(t);
   await box.account("work");
   const env = { PATH: agentPath(box) };
-  const login = await box.spawn(path.join(shims, "git.exe"), ["credential", "fill"], {
+  const login = await box.spawn(path.join(programs, "git.exe"), ["credential", "fill"], {
     env,
     input: "url=https://github.com/octo/app.git\n\n",
   });
@@ -82,7 +91,7 @@ test("git gets the login of the account, and gh asks the text gate", async (t) =
   await mkdir(box.store.directory, { recursive: true });
   const settings = path.join(box.store.directory, "config.json");
   await writeFile(settings, JSON.stringify({ textGate: gate }));
-  const refused = await box.spawn(path.join(shims, "gh.exe"), ["issue", "create"], { env });
+  const refused = await box.spawn(path.join(programs, "gh.exe"), ["issue", "create"], { env });
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /A private name/u);
   assert.equal(refused.stdout, "");
@@ -103,6 +112,6 @@ test("the shells of Pi have the shims", async (t) => {
   `;
   const result = await box.spawn(process.execPath, ["--input-type=module", "-e", script]);
   const [inBash, inPowerShell] = result.stdout.trim().split("\n");
-  assert.match(inBash ?? "", /^\/[a-z]\/.*\/shims\/git$/u, result.stderr);
-  assert.equal(inPowerShell, path.join(shims, "git.exe"));
+  assert.match(inBash ?? "", /^\/[a-z]\/.*\/windows\/git$/u, result.stderr);
+  assert.equal(inPowerShell, path.join(programs, "git.exe"));
 });
