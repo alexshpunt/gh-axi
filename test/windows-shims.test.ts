@@ -53,6 +53,13 @@ test("git and gh use the account in each shell of an agent", async (t) => {
     { env: { PATH: `${box.env.PATH};${path.dirname(powershell)}`, BASH_ENV: bashEnv } },
   );
   assert.equal(nested.stdout.trim(), path.join(programs, "git.exe"), nested.stderr);
+  // A PowerShell below Git Bash gets its PATH.
+  const nested = await box.spawn(
+    bash,
+    ["-c", "powershell.exe -NoProfile -Command '(Get-Command git).Source'"],
+    { env: { PATH: `${box.env.PATH};${path.dirname(powershell)}`, BASH_ENV: bashEnv } },
+  );
+  assert.equal(nested.stdout.trim(), path.join(shims, "git.exe"), nested.stderr);
   // The shell of the user has no shims.
   await box.spawn("git", ["commit", "-q", "--allow-empty", "-m", "User"]);
   assert.equal(author(), "Human <human@example.com>|User");
