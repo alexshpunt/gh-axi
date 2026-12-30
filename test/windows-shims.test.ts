@@ -53,7 +53,10 @@ test("git and gh use the account in each shell of an agent", async (t) => {
   );
   assert.equal(nested.stdout.trim(), path.join(shims, "git.exe"), nested.stderr);
   // The shell of the user has no shims.
-  await box.spawn("git", ["commit", "-q", "--allow-empty", "-m", "User"]);
+  const own = await box.spawn("git", ["commit", "-q", "--allow-empty", "-m", "User"], {
+    env: { HOME: path.dirname(gitconfig) },
+  });
+  assert.equal(own.code, 0, own.stderr);
   assert.equal(author(), "Human <human@example.com>|User");
 });
 
