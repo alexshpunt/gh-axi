@@ -27,9 +27,6 @@ static void fail(const wchar_t *text) {
   ExitProcess(1);
 }
 
-/* Ctrl+C reaches the script too, and the script decides. */
-static BOOL WINAPI ignore_key(DWORD event) { return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT; }
-
 /* The arguments as they came, without the name of this program. */
 static const wchar_t *arguments(void) {
   const wchar_t *rest = GetCommandLineW();
@@ -98,6 +95,9 @@ static HANDLE open_log(void) {
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
   return log == INVALID_HANDLE_VALUE ? NULL : log;
 }
+#else
+/* Ctrl+C reaches the script too, and the script decides. */
+static BOOL WINAPI ignore_key(DWORD event) { return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT; }
 #endif
 
 int main(void) {
