@@ -7,8 +7,6 @@ A GitHub CLI for coding agents, on top of `gh`. The user selects the GitHub acco
 - `git` and `gh` in the shells of an agent also use the selected account. The terminals of the user do not change.
 
 gh-axi runs on Linux, WSL and Windows. It needs Node.js 24, `git` and `gh`, and on Linux also `flock`.
-On Windows two parts are missing: `git` and `gh` of a shell keep your own login, and `gh-axi ci listen`
-has no broker service.
 
 ## Install
 
@@ -63,6 +61,19 @@ Agents get `git` and `gh` from the folder `shims` of the package. In the example
 set = { BASH_ENV = "/path/to/gh-axi/shims/bash-env" }
 ```
 
+**Windows**: Pi needs no other setup. Claude Code and Codex also run commands in PowerShell, which does not read `bash-env`. So give them the `PATH` with the folder `shims` in front. This prints it in quotes, ready for both files:
+
+```powershell
+ConvertTo-Json "$(npm root --global)\@alexshpunt\gh-axi\shims;$env:PATH"
+```
+
+- Claude Code: put it into `~/.claude/settings.json` as `"env": { "PATH": "C:\\..." }`. If you have Git Bash, also add the hook above, with slashes in the path: `C:/path/to/gh-axi/shims/bash-env`.
+- Codex: `set = { PATH = "C:\\...", BASH_ENV = "C:/path/to/gh-axi/shims/bash-env" }`.
+
+The two files keep a copy of your `PATH`. Do this again after you install a program that the agents need.
+
+The programs `git.exe` and `gh.exe` in this folder are not signed, so Smart App Control of Windows blocks them.
+
 To check an agent, let it run `gh-axi status`. The line `git` tells if `git` and `gh` use the account.
 
 ## Settings
@@ -100,9 +111,19 @@ Environment=GH_AXI_ROOT=/path/to/gh-axi
 
 `PI_GITHUB_BROKER_WORKSPACE` is the Linear workspace and also the owner of the repositories. Then run `systemctl --user enable --now pi-github-broker.service`.
 
+On Windows, the program `windows\gh-axi-broker.exe` runs the broker without a window and starts it again after a failure. The argument is the workspace. These lines start it now and at each logon, without administrator rights:
+
+```powershell
+$broker = "$(npm root --global)\@alexshpunt\gh-axi\windows\gh-axi-broker.exe"
+Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run gh-axi-broker "`"$broker`" octo"
+Start-Process $broker octo
+```
+
+To stop it, run `Stop-Process -Name gh-axi-broker`. Do this before each update of gh-axi, because Windows cannot replace a running program. To remove it, also run `Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run gh-axi-broker`.
+
 - The broker works under the default account, which must be a GitHub App that is installed on all these repositories. After you change the default account, restart the service.
 - It reads the address and the token of the event receiver from `~/.config/agent-infrastructure/worker.json`.
-- The socket `broker.sock` and the state are in `~/.local/state/pi-agent-github`. The state holds the events that wait for a listener. A restart loses nothing.
+- The socket `broker.sock` and the state are in `~/.local/state/pi-agent-github`. The state holds the events that wait for a listener. A restart loses nothing. On Windows, `broker.sock` is a file with the name of a pipe and a secret, and `broker.log` beside it has the output.
 - After an update of gh-axi, run `npm run build` and restart the service.
 
 ## Development
@@ -110,6 +131,8 @@ Environment=GH_AXI_ROOT=/path/to/gh-axi
 ```bash
 npm run check   # format, lint, types and tests
 ```
+
+The programs for Windows are built from `windows/launcher.c` with `npm run build:windows`, which needs `gcc` of MinGW. CI does it for a release.
 
 A tag `v<version>` that matches `package.json` makes a GitHub release: `gh-axi.tgz`, and `hc-github.tgz` for Circus with the names of its commands ([scripts/hc-names.ts](scripts/hc-names.ts)).
 

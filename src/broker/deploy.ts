@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { connectBroker } from "./connection.ts";
 import { deploySummary } from "./deploy-summary.ts";
 import { changeLines, compareCi, coordinates, type CiGithubClient } from "./github.ts";
 import { parseEvent, type GithubEvent } from "./transport.ts";
@@ -263,18 +263,20 @@ export async function runDeployClient(options: {
   };
   const lookup = async () => cached ?? (await refresh());
   void refresh().catch(() => {});
+  const pause = () => delay(1_000, undefined, { signal: options.signal }).catch(() => {});
   while (!options.signal.aborted) {
+    const socket = await connectBroker(options.socketPath).catch(() => undefined);
+    if (!socket || options.signal.aborted) {
+      socket?.destroy();
+      await pause();
+      continue;
+    }
     await new Promise<void>((resolve) => {
-      const socket = createConnection(options.socketPath);
       let buffer = "";
       const pending = new Map<string, Promise<void>>();
       const received = new Set<number>();
       const abort = () => socket.destroy();
       options.signal.addEventListener("abort", abort, { once: true });
-      socket.setEncoding("utf8");
-      socket.on("connect", () =>
-        socket.write(`${JSON.stringify({ type: "subscribe", events: ["deploy"] })}\n`),
-      );
       socket.on("data", (chunk: string) => {
         buffer += chunk;
         if (buffer.length > 16 * 1024 * 1024) return socket.destroy();
@@ -334,12 +336,12 @@ export async function runDeployClient(options: {
           });
         }
       });
-      socket.on("error", () => {});
       socket.on("close", () => {
         options.signal.removeEventListener("abort", abort);
         void Promise.all(pending.values()).then(() => resolve());
       });
+      socket.write(`${JSON.stringify({ type: "subscribe", events: ["deploy"] })}\n`);
     });
-    await delay(1_000, undefined, { signal: options.signal }).catch(() => {});
+    await pause();
   }
 }

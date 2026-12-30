@@ -7,7 +7,7 @@ import { Accounts } from "../accounts/access.ts";
 import { errorText, noAccountText } from "../errors.ts";
 import { runBroker } from "./broker.ts";
 import { runDeployClient } from "./deploy.ts";
-import { isWindows } from "../windows.ts";
+import { isPrivate, isWindows } from "../windows.ts";
 import { brokerSocketPath, brokerStateDirectory } from "./paths.ts";
 
 async function workerConfig(
@@ -16,12 +16,7 @@ async function workerConfig(
   const file = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
-    if (
-      !stat.isFile() ||
-      stat.uid !== process.getuid?.() ||
-      (stat.mode & 0o077) !== 0 ||
-      stat.size > 1024 * 1024
-    )
+    if (!stat.isFile() || !isPrivate(stat) || stat.size > 1024 * 1024)
       throw new Error("Unsafe receiver configuration file");
     const data: unknown = JSON.parse(await file.readFile("utf8"));
     if (
@@ -51,23 +46,20 @@ async function workerConfig(
 }
 
 async function main(): Promise<void> {
-  if (isWindows) throw new Error("The GitHub broker is a systemd service. It runs only on Linux.");
   const home = homedir();
   const stateDir = brokerStateDirectory();
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   const directory = await lstat(stateDir);
-  if (
-    !directory.isDirectory() ||
-    directory.uid !== process.getuid?.() ||
-    (directory.mode & 0o077) !== 0
-  )
+  if (!directory.isDirectory() || !isPrivate(directory))
     throw new Error("Unsafe broker state directory");
   const release = await lockfile.lock(stateDir, { stale: 10_000, retries: 0 });
   const socketPath = brokerSocketPath();
   try {
     try {
       const existing = await lstat(socketPath);
-      if (!existing.isSocket() || existing.uid !== process.getuid())
+      // On Windows it is a file with the name of the pipe, see `Endpoint`.
+      const isOurs = isWindows ? existing.isFile() : existing.isSocket();
+      if (!isOurs || (!isWindows && existing.uid !== process.getuid?.()))
         throw new Error("Unsafe existing broker socket");
       await unlink(socketPath);
     } catch (error) {
@@ -77,7 +69,7 @@ async function main(): Promise<void> {
       process.env.PI_GITHUB_BROKER_RECEIVER_CONFIG ||
         path.join(home, ".config/agent-infrastructure/worker.json"),
     );
-    const workspace = process.env.PI_GITHUB_BROKER_WORKSPACE?.trim();
+    const workspace = (process.env.PI_GITHUB_BROKER_WORKSPACE ?? process.argv[2])?.trim();
     if (!workspace) throw new Error("PI_GITHUB_BROKER_WORKSPACE is required");
     // One query reads all repositories, so one account must see all of them.
     const access = await new Accounts().access();

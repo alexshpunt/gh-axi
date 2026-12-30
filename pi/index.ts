@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
  */
 export default function ghAxi(): void {
   const shims = fileURLToPath(new URL("../shims", import.meta.url));
-  const bashEnv = path.join(shims, "bash-env");
+  // Bash on Windows also takes a path with slashes, and a backslash has another meaning for it.
+  const bashEnv = path.join(shims, "bash-env").replaceAll(path.sep, "/");
   const folders = (process.env.PATH ?? "")
     .split(path.delimiter)
     .filter((folder) => folder !== shims)

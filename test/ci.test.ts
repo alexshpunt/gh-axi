@@ -178,7 +178,11 @@ class FakeBroker {
   }
 }
 
-const onlyLinux = { skip: process.platform === "win32" && "the broker runs only on Linux" };
+const onlyLinux = {
+  skip:
+    process.platform === "win32" &&
+    "test/windows-broker.test.ts has it, because this broker is only a socket",
+};
 
 test(
   "ci listen gives the waiting events of its project once, also after a restart",
