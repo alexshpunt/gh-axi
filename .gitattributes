@@ -1,0 +1,2 @@
+# The tests compare files, and the shims must work in a shell.
+* text=auto eol=lf

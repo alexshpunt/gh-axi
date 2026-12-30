@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { repositoryKey } from "./accounts/store.ts";
 import { usage } from "./errors.ts";
 import { questionEnvironment } from "./shims/executable.ts";
+import { programCall } from "./windows.ts";
 
 /** Flags without a value. After any other flag, an argument is the value of that flag. */
 const SWITCHES = new Set([
@@ -94,11 +95,19 @@ export function checkoutRepository(
   globalOptions: readonly string[] = [],
   cwd = process.cwd(),
 ): string | undefined {
-  const result = spawnSync(
-    git,
-    [...globalOptions, "config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"],
-    { cwd, env: questionEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-  );
+  const program = programCall(git, [
+    ...globalOptions,
+    "config",
+    "--get-regexp",
+    "^remote\\..*\\.(url|gh-resolved)$",
+  ]);
+  const result = spawnSync(program.command, program.args, {
+    ...program.options,
+    cwd,
+    env: questionEnvironment(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
   const remotes = new Map<string, { repository?: string; base?: string }>();
   for (const line of (result.stdout ?? "").split("\n")) {
     const match = /^remote\.(.+)\.(url|gh-resolved) (.+)$/u.exec(line);

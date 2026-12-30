@@ -6,6 +6,7 @@ import { parseOwn } from "../arguments.ts";
 import { brokerSocketPath } from "../broker/paths.ts";
 import { usage } from "../errors.ts";
 import type { Output } from "../output.ts";
+import { isWindows } from "../windows.ts";
 
 const RECONNECT_MS = 1000;
 /** Events that wait in the broker arrive together, so one call returns all of them. */
@@ -59,6 +60,10 @@ function parseEvent(line: string, channels: readonly string[]): CiEvent | undefi
  */
 export async function listen(args: readonly string[]): Promise<Output> {
   parseOwn(args, {});
+  if (isWindows)
+    throw usage("`gh-axi ci listen` needs the GitHub broker service, which runs only on Linux.", [
+      "Run `gh-axi ci wait` for one commit, PR or run",
+    ]);
   const channels = channelsOf(process.cwd());
   if (channels.length === 0)
     throw usage(

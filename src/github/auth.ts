@@ -2,6 +2,7 @@ import { createPrivateKey, createSign } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
+import { isPrivate } from "../windows.ts";
 import { type GithubRequestCoordinator, GithubNotSentError } from "./request-coordinator.ts";
 import {
   GithubRateLimitError,
@@ -314,13 +315,7 @@ async function signAppJwt(config: AppRegistrationConfig, signal: AbortSignal): P
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const stat = await file.stat();
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1 ||
-      stat.size > 65_536 ||
-      (stat.mode & 0o077) !== 0 ||
-      stat.uid !== process.getuid?.()
-    )
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65_536 || !isPrivate(stat))
       throw new Error("unsafe key");
     bytes = Buffer.alloc(65_537);
     let size = 0;

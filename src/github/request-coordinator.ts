@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
+import { isBusy, isPrivate, replaceFile, whenFree } from "../windows.ts";
 import {
   GithubRateLimitError,
   isGithubRateLimitResponse,
@@ -226,7 +227,7 @@ export class GithubRequestCoordinator {
       await mkdir(this.#directory, { recursive: true, mode: 0o700 });
       const stat = await lstat(this.#directory);
       if (!stat.isDirectory() || stat.isSymbolicLink()) unsafe();
-      if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())) unsafe();
+      if (!isPrivate(stat)) unsafe();
     } catch {
       unsafe();
     }
@@ -256,6 +257,7 @@ export class GithubRequestCoordinator {
     } catch (error) {
       this.#busy.delete(key);
       if (error && typeof error === "object" && "code" in error && error.code === "ELOCKED") return;
+      if (isBusy(error)) return;
       unsafe();
     }
   }
@@ -263,10 +265,11 @@ export class GithubRequestCoordinator {
     let file;
     try {
       const filename = path.join(this.#directory, `${key}.json`);
-      file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+      file = await whenFree(() => open(filename, flags));
       const stat = await file.stat();
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32_768) unsafe();
-      if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())) unsafe();
+      if (!isPrivate(stat)) unsafe();
       const data: unknown = JSON.parse(await file.readFile("utf8"));
       if (
         !isRecord(data) ||
@@ -308,7 +311,7 @@ export class GithubRequestCoordinator {
       } finally {
         await handle.close();
       }
-      await rename(file, path.join(this.#directory, `${key}.json`));
+      await replaceFile(file, path.join(this.#directory, `${key}.json`));
     } catch {
       unsafe();
     } finally {

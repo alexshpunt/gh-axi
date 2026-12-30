@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
+import { isBusy, isPrivate, replaceFile, whenFree } from "../windows.ts";
 import type { Account, AccountSecret, GithubIdentity } from "./types.ts";
 
 const ACCOUNTS_FILE = "accounts.json";
@@ -264,19 +265,15 @@ export class AccountStore {
   async #prepareDirectory(): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const info = await lstat(this.directory);
-    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0)
-      fail("ACCOUNT_STORE_UNSAFE");
+    if (!info.isDirectory() || !isPrivate(info)) fail("ACCOUNT_STORE_UNSAFE");
   }
   async #read(name: string): Promise<unknown> {
     let file: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      file = await open(
-        path.join(this.directory, name),
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
+      const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+      file = await whenFree(() => open(path.join(this.directory, name), flags));
       const info = await file.stat();
-      if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0)
-        return fail("ACCOUNT_STORE_UNSAFE");
+      if (!info.isFile() || !isPrivate(info)) return fail("ACCOUNT_STORE_UNSAFE");
       if (info.size > MAX_FILE_BYTES) return fail("ACCOUNT_STORE_INVALID");
       return JSON.parse(await file.readFile("utf8")) as unknown;
     } catch (error) {
@@ -304,7 +301,7 @@ export class AccountStore {
         await file.close();
       }
       guard();
-      await rename(temporary, path.join(this.directory, name));
+      await replaceFile(temporary, path.join(this.directory, name));
     } finally {
       await unlink(temporary).catch((error: unknown) => {
         if (errorCode(error) !== "ENOENT") throw error;
@@ -338,7 +335,7 @@ export class AccountStore {
           onCompromised,
         });
       } catch (error) {
-        if (errorCode(error) !== "ELOCKED") throw error;
+        if (errorCode(error) !== "ELOCKED" && !isBusy(error)) throw error;
         if (Date.now() >= deadline) return fail("ACCOUNT_STORE_LOCKED");
         await delay(25);
       }

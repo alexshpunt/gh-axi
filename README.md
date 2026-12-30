@@ -6,7 +6,9 @@ A GitHub CLI for coding agents, on top of `gh`. The user selects the GitHub acco
 - All other commands go to `gh` with the same arguments and exit code, under the selected account.
 - `git` and `gh` in the shells of an agent also use the selected account. The terminals of the user do not change.
 
-gh-axi runs on Linux and WSL. It needs Node.js 24, `git`, `gh` and `flock`.
+gh-axi runs on Linux, WSL and Windows. It needs Node.js 24, `git` and `gh`, and on Linux also `flock`.
+On Windows two parts are missing: `git` and `gh` of a shell keep your own login, and `gh-axi ci listen`
+has no broker service.
 
 ## Install
 

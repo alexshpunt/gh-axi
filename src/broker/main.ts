@@ -7,6 +7,7 @@ import { Accounts } from "../accounts/access.ts";
 import { errorText, noAccountText } from "../errors.ts";
 import { runBroker } from "./broker.ts";
 import { runDeployClient } from "./deploy.ts";
+import { isWindows } from "../windows.ts";
 import { brokerSocketPath, brokerStateDirectory } from "./paths.ts";
 
 async function workerConfig(
@@ -50,6 +51,7 @@ async function workerConfig(
 }
 
 async function main(): Promise<void> {
+  if (isWindows) throw new Error("The GitHub broker is a systemd service. It runs only on Linux.");
   const home = homedir();
   const stateDir = brokerStateDirectory();
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
