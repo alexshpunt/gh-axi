@@ -3,18 +3,21 @@ import { createServer } from "node:net";
 import { requestCoordinator } from "../accounts/access.ts";
 import { GithubAppAuth, parseAppConfig } from "../github/auth.ts";
 import { githubFetch } from "../github/api-fetch.ts";
+import { isWindows } from "../windows.ts";
 
 /**
  * Keeps the short-lived token of one GitHub App in memory, for all agents on the machine.
  *
  * The client starts it below `flock`, so only one worker per socket runs. That worker can replace a
- * socket file that a crashed worker left.
+ * socket file that a crashed worker left. On Windows it listens on a pipe, which has no file.
  */
 const IDLE_MS = 10 * 60_000;
 const MAX_REQUEST_LENGTH = 1024;
 
 const [socketPath, config] = process.argv.slice(2);
 if (!socketPath || !config) throw new Error("Usage: server <socket> <app settings>");
+/** The answers have it on Windows, see `workerSecret` in the client. */
+const proof = process.env.GH_AXI_WORKER_SECRET;
 const auth = new GithubAppAuth(parseAppConfig(JSON.parse(config)), {
   fetcher: githubFetch(),
   coordinator: requestCoordinator(),
@@ -42,15 +45,19 @@ const server = createServer((socket) => {
     if (!input.includes("\n")) return;
     socket.removeAllListeners("data");
     auth.getToken().then(
-      ({ token }) => socket.end(`${JSON.stringify({ token })}\n`),
+      ({ token }) => socket.end(`${JSON.stringify({ token, proof })}\n`),
       (error: unknown) =>
         socket.end(
-          `${JSON.stringify({ error: error instanceof Error ? error.message : "GH_AUTH_FAILED" })}\n`,
+          `${JSON.stringify({ error: error instanceof Error ? error.message : "GH_AUTH_FAILED", proof })}\n`,
         ),
     );
   });
 });
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-await rm(socketPath, { force: true });
-server.listen(socketPath, () => void chmod(socketPath, 0o600));
+// Another worker has this pipe.
+server.on("error", stop);
+if (!isWindows) await rm(socketPath, { force: true });
+server.listen(socketPath, () => {
+  if (!isWindows) void chmod(socketPath, 0o600);
+});

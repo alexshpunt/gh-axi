@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,21 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AccountStore } from "../src/accounts/store.ts";
 
+const isWindows = process.platform === "win32";
+/**
+ * On Windows the fake `gh.exe` is Node.js under another name, and it loads this file first. So the
+ * tests use a real program, as Windows gives a text with line breaks only to such a one.
+ */
+const FAKE_GH = `
+if (require("node:path").basename(process.execPath) === "gh.exe") {
+  // Node.js makes a path of the first argument.
+  const [first, ...rest] = process.argv.slice(1);
+  const args = [require("node:path").basename(first), ...rest];
+  const lines = ["token=" + process.env.GH_TOKEN, ...args.map((argument) => "[" + argument + "]")];
+  require("node:fs").writeSync(1, lines.join("\\n") + "\\n");
+  process.exit(Number(process.env.FAKE_GH_EXIT ?? 0));
+}
+`;
 const root = fileURLToPath(new URL("..", import.meta.url));
 export const program = path.join(root, "dist/bin.js");
 export const shims = path.join(root, "shims");
@@ -114,6 +129,11 @@ export class Sandbox {
     test.after(() => sandbox.#remove());
     for (const folder of ["home", "run", "tmp", "bin"])
       await mkdir(path.join(sandbox.directory, folder), { mode: 0o700 });
+    if (isWindows) {
+      await writeFile(path.join(sandbox.directory, "fake-gh.cjs"), FAKE_GH);
+      const program = path.join(sandbox.directory, "bin/gh.exe");
+      await link(process.execPath, program).catch(() => copyFile(process.execPath, program));
+    }
     await writeFile(
       path.join(sandbox.directory, "bin/gh"),
       `#!/bin/sh
@@ -131,11 +151,19 @@ exit "\${FAKE_GH_EXIT:-0}"
   async #remove(): Promise<void> {
     await this.github.stop();
     // The token worker outlives the command that started it. Its socket is in this folder.
-    spawnSync("pkill", ["-f", this.directory]);
+    if (isWindows) this.#stopWorkers();
+    else spawnSync("pkill", ["-f", this.directory]);
     await rm(this.directory, { recursive: true, force: true, maxRetries: 5 });
   }
 
+  #stopWorkers(): void {
+    const name = path.basename(this.directory);
+    const script = `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*${name}*' } | ForEach-Object { Stop-Process -Force -Id $_.ProcessId }`;
+    spawnSync("powershell.exe", ["-NoProfile", "-Command", script], { windowsHide: true });
+  }
+
   get env(): Record<string, string> {
+    if (isWindows) return this.#windowsEnv;
     return {
       PATH: [
         path.join(this.directory, "bin"),
@@ -148,6 +176,21 @@ exit "\${FAKE_GH_EXIT:-0}"
       HOME: path.join(this.directory, "home"),
       TMPDIR: path.join(this.directory, "tmp"),
       XDG_RUNTIME_DIR: path.join(this.directory, "run"),
+      GH_AXI_CONFIG_DIR: this.store.directory,
+      GH_AXI_TEST_GITHUB: this.github.origin,
+    };
+  }
+  get #windowsEnv(): Record<string, string> {
+    const { SystemRoot = "", ComSpec = "", PATH = "" } = process.env;
+    const git = PATH.split(";").find((folder) => existsSync(path.join(folder, "git.exe"))) ?? "";
+    return {
+      SystemRoot,
+      ComSpec,
+      PATH: [path.join(this.directory, "bin"), path.dirname(process.execPath), git].join(";"),
+      USERPROFILE: path.join(this.directory, "home"),
+      TEMP: path.join(this.directory, "tmp"),
+      TMP: path.join(this.directory, "tmp"),
+      NODE_OPTIONS: `--require "${path.join(this.directory, "fake-gh.cjs").replaceAll("\\", "/")}"`,
       GH_AXI_CONFIG_DIR: this.store.directory,
       GH_AXI_TEST_GITHUB: this.github.origin,
     };
@@ -285,7 +328,7 @@ export async function assertApproved(name: string, result: RunResult): Promise<v
     ...(result.stderr ? ["stderr:", result.stderr] : []),
   ]
     .join("\n")
-    .replaceAll(/\S*\/gh-axi-output-\d+\/[0-9a-f]{8}\.(\w+)/gu, "<full output>.$1");
+    .replaceAll(/\S*\/gh-axi-output(?:-\d+)?\/[0-9a-f]{8}\.(\w+)"?/gu, "<full output>.$1");
   const file = path.join(root, "test/approved", `${name}.txt`);
   if (process.env.GH_AXI_WRITE_APPROVED === "1") {
     await mkdir(path.dirname(file), { recursive: true });

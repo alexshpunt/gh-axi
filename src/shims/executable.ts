@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isWindows } from "../windows.ts";
 
 /** Each folder with shims has this file, so a shim never starts another copy of itself. */
 const MARKER = ".gh-axi-shims";
@@ -27,6 +28,9 @@ export function questionEnvironment(): NodeJS.ProcessEnv {
   return { ...process.env, [DEPTH]: String(MAX_DEPTH) };
 }
 
+/** Windows tells by the end of the name that a file is a program. */
+const EXTENSIONS = isWindows ? [".com", ".exe", ".bat", ".cmd"] : [""];
+
 function isExecutable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);
@@ -36,28 +40,31 @@ function isExecutable(file: string): boolean {
   }
 }
 
-/** The folders on PATH that have the program, without the given wrapper, in the order of PATH. */
-function* foldersWith(name: "git" | "gh", wrapper?: string): Generator<string> {
+/** The files on PATH that are the program, without the given wrapper, in the order of PATH. */
+function* programsOnPath(name: "git" | "gh", wrapper?: string): Generator<string> {
   const skipped = wrapper && existsSync(wrapper) ? realpathSync(wrapper) : undefined;
   for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
-    const candidate = path.join(directory, name);
-    if (directory && isExecutable(candidate) && realpathSync(candidate) !== skipped)
-      yield directory;
+    if (!directory) continue;
+    for (const extension of EXTENSIONS) {
+      const candidate = path.join(directory, name + extension);
+      if (isExecutable(candidate) && realpathSync(candidate) !== skipped) yield candidate;
+    }
   }
 }
 
+const isShim = (file: string) => existsSync(path.join(path.dirname(file), MARKER));
+
 /** Find the real `git` or `gh` on PATH, behind the shims and the given wrapper. */
 export function findExecutable(name: "git" | "gh", wrapper?: string): string {
-  for (const directory of foldersWith(name, wrapper))
-    if (path.isAbsolute(directory) && !existsSync(path.join(directory, MARKER)))
-      return path.join(directory, name);
+  for (const file of programsOnPath(name, wrapper))
+    if (path.isAbsolute(file) && !isShim(file)) return file;
   throw new Error(`${name} is not installed, or it is not on PATH.`);
 }
 
 /** Tells if `git` and `gh` of this shell are the shims. The rerun gate can be before them. */
 export function shimsAreActive(rerunGate?: string): boolean {
   return (["git", "gh"] as const).every((name) => {
-    const [first] = foldersWith(name, rerunGate);
-    return first !== undefined && existsSync(path.join(first, MARKER));
+    const [first] = programsOnPath(name, rerunGate);
+    return first !== undefined && isShim(first);
   });
 }

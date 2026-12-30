@@ -21,7 +21,8 @@ export async function readSettings(directory = configDirectory()): Promise<Setti
   }
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    // Some editors on Windows put a byte order mark before the text.
+    value = JSON.parse(text.replace(/^\uFEFF/u, ""));
   } catch {
     throw new Error(`${file} is not valid JSON.`);
   }

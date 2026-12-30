@@ -7,6 +7,7 @@ import { errorOutput } from "../errors.ts";
 import { checkoutRepository, gitGlobalOptions, parseRepository } from "../repository.ts";
 import { readSettings } from "../settings.ts";
 import { approveCommand } from "../text-gate.ts";
+import { isWindows, programCall } from "../windows.ts";
 import { enterShim, findExecutable, shimDirectory } from "./executable.ts";
 
 /** Set for the `gh` that the rerun gate starts, so the shim does not ask the gate again. */
@@ -27,12 +28,18 @@ function forward(
 ): Promise<number> {
   return new Promise((resolve, reject) => {
     const stdin = input === undefined ? "inherit" : "pipe";
-    const child = spawn(command, args, { env, stdio: [stdin, "inherit", "inherit"] });
+    const program = programCall(command, args);
+    const child = spawn(program.command, program.args, {
+      ...program.options,
+      env,
+      stdio: [stdin, "inherit", "inherit"],
+    });
     // A program can end before it has read everything.
     child.stdin?.on("error", () => {});
     child.stdin?.end(input);
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-      process.on(signal, () => child.kill(signal));
+      // On Windows a key such as Ctrl+C reaches the child itself, and `kill` would not let it clean up.
+      process.on(signal, () => isWindows || child.kill(signal));
     child.on("error", reject);
     child.on("exit", (code, signal) =>
       resolve(code ?? 128 + (signal ? constants.signals[signal] : 0)),

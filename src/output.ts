@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { isWindows } from "./windows.ts";
 
 /** A text with its own line breaks, such as a comment or a log. */
 export interface TextBlock {
@@ -37,14 +38,18 @@ export type Command = (args: readonly string[]) => Promise<Output | Result>;
 
 /** Save a complete output in a private temporary folder. */
 export async function saveFull(content: string | Uint8Array, extension = "txt"): Promise<string> {
-  const directory = path.join(tmpdir(), `gh-axi-output-${process.getuid?.()}`);
+  const directory = path.join(
+    tmpdir(),
+    isWindows ? "gh-axi-output" : `gh-axi-output-${process.getuid?.()}`,
+  );
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
-  if (!info.isDirectory() || info.uid !== process.getuid?.())
+  if (!info.isDirectory() || (!isWindows && info.uid !== process.getuid?.()))
     throw new Error(`${directory} belongs to another user.`);
   const file = path.join(directory, `${randomUUID().slice(0, 8)}.${extension}`);
   await writeFile(file, content, { mode: 0o600 });
-  return file;
+  // TOON doubles each backslash. Windows and its shells also read a path with slashes.
+  return isWindows ? file.replaceAll("\\", "/") : file;
 }
 
 export interface CutText {

@@ -2,9 +2,12 @@ import { spawnSync } from "node:child_process";
 import { usage } from "./errors.ts";
 import { parseRepository } from "./repository.ts";
 import { findExecutable, questionEnvironment } from "./shims/executable.ts";
+import { programCall } from "./windows.ts";
 
 function git(...args: readonly string[]): string | undefined {
-  const result = spawnSync(findExecutable("git"), args, {
+  const program = programCall(findExecutable("git"), args);
+  const result = spawnSync(program.command, program.args, {
+    ...program.options,
     env: questionEnvironment(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],

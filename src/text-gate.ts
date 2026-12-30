@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { buffer, text as streamText } from "node:stream/consumers";
 import { usage } from "./errors.ts";
 import { readSettings } from "./settings.ts";
+import { programCall } from "./windows.ts";
 
 /** What the program learns: a command of `gh`, or a request that gh-axi makes itself. */
 export type GateQuestion =
@@ -23,7 +24,9 @@ export async function askTextGate(
   question: GateQuestion,
   token: string,
 ): Promise<void> {
-  const child = spawn(program, [], {
+  const call = programCall(program, []);
+  const child = spawn(call.command, call.args, {
+    ...call.options,
     env: { ...process.env, GH_TOKEN: token },
     stdio: ["pipe", "ignore", "pipe"],
   });
