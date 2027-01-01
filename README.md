@@ -16,7 +16,7 @@ npm install --global https://github.com/alexshpunt/gh-axi/releases/latest/downlo
 
 Run the same command to update. The package `gh-axi` in the npm registry is a different program.
 
-The agents of Circus have this program as `hc github`, without an install.
+The agents of Circus have this program as `circus github`, without an install.
 
 ## Accounts
 
@@ -134,6 +134,6 @@ npm run check   # format, lint, types and tests
 
 The programs for Windows are built from `windows/launcher.c` with `npm run build:windows`, which needs `gcc` of MinGW. CI does it for a release.
 
-A tag `v<version>` that matches `package.json` makes a GitHub release: `gh-axi.tgz`, and `hc-github.tgz` for Circus with the names of its commands ([scripts/hc-names.ts](scripts/hc-names.ts)).
+A tag `v<version>` that matches `package.json` makes a GitHub release: `gh-axi.tgz`, and `circus-github.tgz` for Circus with the names of its commands ([scripts/circus-names.ts](scripts/circus-names.ts)).
 
 The tests run the real program against a GitHub server on this machine. The files in `test/approved` hold the output that the user approved. To write them again, run the tests with `GH_AXI_WRITE_APPROVED=1`, and show the difference to the user before you commit it.

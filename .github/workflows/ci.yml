@@ -56,8 +56,8 @@ jobs:
           name: windows-programs
       - run: mv "$(npm pack | tail -n 1)" gh-axi.tgz
       - run: test "$(tar -tzf gh-axi.tgz | grep -c '\.exe$')" = 3
-      # The package for Circus, see scripts/hc-names.ts.
-      - run: mv "$(HC_NAMES=1 npm pack | tail -n 1)" hc-github.tgz
-      - run: gh release create "${GITHUB_REF_NAME}" gh-axi.tgz hc-github.tgz --verify-tag --generate-notes
+      # The package for Circus, see scripts/circus-names.ts.
+      - run: mv "$(CIRCUS_NAMES=1 npm pack | tail -n 1)" circus-github.tgz
+      - run: gh release create "${GITHUB_REF_NAME}" gh-axi.tgz circus-github.tgz --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
