@@ -1,6 +1,6 @@
 {
   "name": "@alexshpunt/gh-axi",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "GitHub CLI for agents, under the account that the user selects",
   "homepage": "https://github.com/alexshpunt/gh-axi#readme",
@@ -24,7 +24,7 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/hc-names.ts",
+    "build": "tsc -p tsconfig.build.json && node scripts/circus-names.ts",
     "build:windows": "node scripts/windows-programs.ts",
     "typecheck": "tsc --noEmit",
     "format": "oxfmt .",
