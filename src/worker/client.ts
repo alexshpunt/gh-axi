@@ -94,6 +94,9 @@ function startWorker({ path: socketPath, secret }: Endpoint, account: AppAccount
   const env = { ...process.env };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
+  // All agents share the worker. With the marks of a terminal, Circus would end it with this terminal or keep the
+  // terminal awake for it.
+  for (const mark of ["HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"]) delete env[mark];
   if (secret) env[WORKER_SECRET] = secret;
   const [command = "", ...args] = [
     ...(isWindows ? [] : ["flock", "-n", "-F", `${socketPath}.lock`]),

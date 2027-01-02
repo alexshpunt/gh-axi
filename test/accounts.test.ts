@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { decode } from "@toon-format/toon";
@@ -162,6 +162,36 @@ test("a failed login never uses another account", async (t) => {
   assert.notEqual(git.code, 0);
   assert.equal(git.stdout, "");
   assert.ok(box.github.requests.every((request) => request.token !== "token-of-other"));
+});
+
+/** What the token worker of this sandbox has in its environment. */
+async function workerEnvironment(box: Sandbox): Promise<string[]> {
+  for (const id of (await readdir("/proc")).filter((name) => /^\d+$/u.test(name))) {
+    // A process can end between the two reads.
+    const command = await readFile(`/proc/${id}/cmdline`, "utf8").catch(() => "");
+    if (command.includes("worker/server.js") && command.includes(box.directory))
+      return (await readFile(`/proc/${id}/environ`, "utf8")).split("\0");
+  }
+  throw new Error("No token worker runs");
+}
+
+test("the token worker does not belong to the terminal that started it", async (t) => {
+  const box = await Sandbox.create(t);
+  const identity = { login: "helper[bot]", name: "helper[bot]", email: "77+helper@example.com" };
+  const privateKeyPath = await box.app1();
+  await box.store.save({
+    id: "bot",
+    kind: "app",
+    appId: 1,
+    installationId: 2,
+    privateKeyPath,
+    identity,
+  });
+  await box.store.setDefault("bot");
+  const env = { HC_SCOPE: "scope", HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: "/run/core.sock" };
+  assert.equal((await box.run(["release", "list"], { env })).code, 0);
+  const marks = (await workerEnvironment(box)).filter((entry) => entry.startsWith("HC_"));
+  assert.deepEqual(marks, []);
 });
 
 test("without a selected account every command fails", async (t) => {
